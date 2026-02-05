@@ -23,6 +23,7 @@
 #include <type_traits>
 
 namespace llvm {
+class CallBase;
 struct MDProfLabels {
   LLVM_ABI static const char *BranchWeights;
   LLVM_ABI static const char *ValueProfile;
@@ -255,5 +256,107 @@ getDisjunctionWeights(const SmallVector<T1, 2> &B1,
   uint64_t TrueWeight = B1[0] * (B2[0] + B2[1]) + B1[1] * B2[0];
   return {TrueWeight, FalseWeight};
 }
+//===----------------------------------------------------------------------===//
+// Multi-Scenario Profile Metadata (prof.scenario) Support
+//===----------------------------------------------------------------------===//
+
+/// Get scenario-specific profile metadata by name from !prof.scenario metadata.
+/// Returns nullptr if the scenario is not present.
+/// \param I The instruction to query.
+/// \param ScenarioName The name of the scenario (e.g., "startup").
+/// \returns A pointer to the branch weights MDNode for the named scenario,
+///          or nullptr if not found.
+LLVM_ABI MDNode *getScenarioProfileMD(const Instruction &I,
+                                      StringRef ScenarioName);
+
+/// Extract branch weights for a named scenario from !prof.scenario metadata.
+/// \param I The instruction to extract weights from.
+/// \param ScenarioName The name of the scenario (e.g., "startup").
+/// \param [out] Weights An output vector to fill with branch weights.
+/// \returns True if weights were extracted, False otherwise. When false,
+///          Weights will be cleared.
+LLVM_ABI bool extractScenarioBranchWeights(const Instruction &I,
+                                           StringRef ScenarioName,
+                                           SmallVectorImpl<uint32_t> &Weights);
+
+/// Get all scenario names present in !prof.scenario metadata.
+/// \param I The instruction to query.
+/// \param [out] Names An output vector to fill with scenario names.
+LLVM_ABI void getProfileScenarioNames(const Instruction &I,
+                                      SmallVectorImpl<StringRef> &Names);
+
+/// Check if an instruction has scenario profile metadata (!prof.scenario).
+/// \param I The instruction to check.
+/// \returns True if the instruction has !prof.scenario metadata.
+LLVM_ABI bool hasScenarioProfMD(const Instruction &I);
+
+/// Set scenario-specific branch weights on an instruction.
+/// If the instruction already has !prof.scenario metadata, the new scenario
+/// will be added or updated. Otherwise, new !prof.scenario metadata will be
+/// created.
+/// \param I The instruction to set weights on.
+/// \param ScenarioName The name of the scenario (e.g., "startup").
+/// \param Weights The branch weights for this scenario.
+LLVM_ABI void setScenarioBranchWeights(Instruction &I, StringRef ScenarioName,
+                                       ArrayRef<uint32_t> Weights);
+
+//===----------------------------------------------------------------------===//
+// Startup/Steady Scenario APIs
+//===----------------------------------------------------------------------===//
+
+/// Extract branch weights for the "startup" scenario.
+/// \param I The instruction to extract weights from.
+/// \param [out] Weights An output vector to fill with branch weights.
+/// \returns True if weights were extracted, False otherwise.
+LLVM_ABI bool getStartupBranchWeights(const Instruction &I,
+                                      SmallVectorImpl<uint32_t> &Weights);
+
+/// Extract branch weights for the "steady" scenario.
+/// \param I The instruction to extract weights from.
+/// \param [out] Weights An output vector to fill with branch weights.
+/// \returns True if weights were extracted, False otherwise.
+LLVM_ABI bool getSteadyBranchWeights(const Instruction &I,
+                                     SmallVectorImpl<uint32_t> &Weights);
+
+/// Get function entry count for the "startup" scenario.
+/// \param F The function to query.
+/// \returns The startup entry count if present, std::nullopt otherwise.
+LLVM_ABI std::optional<uint64_t>
+getStartupFunctionEntryCount(const Function &F);
+
+/// Get function entry count for the "steady" scenario.
+/// \param F The function to query.
+/// \returns The steady entry count if present, std::nullopt otherwise.
+LLVM_ABI std::optional<uint64_t> getSteadyFunctionEntryCount(const Function &F);
+
+/// Set scenario-specific function entry count.
+/// \param F The function to set the entry count on.
+/// \param ScenarioName The name of the scenario (e.g., "startup").
+/// \param Count The entry count for this scenario.
+LLVM_ABI void setScenarioFunctionEntryCount(Function &F, StringRef ScenarioName,
+                                            uint64_t Count);
+
+/// Check if a call site is hot in the startup scenario.
+/// This queries the !prof.scenario metadata for the "startup" scenario and
+/// determines if the branch weights indicate hot execution.
+/// \param CB The call base (call or invoke) to check.
+/// \param HotThreshold Optional threshold for what constitutes "hot". If not
+///                     provided, any non-zero weight is considered hot.
+/// \returns True if the call site has startup profile data indicating it's hot.
+LLVM_ABI bool isHotInStartup(const CallBase &CB, uint64_t HotThreshold = 0);
+
+/// Check if a call site is hot in the steady scenario.
+/// \param CB The call base (call or invoke) to check.
+/// \param HotThreshold Optional threshold for what constitutes "hot".
+/// \returns True if the call site has steady profile data indicating it's hot.
+LLVM_ABI bool isHotInSteady(const CallBase &CB, uint64_t HotThreshold = 0);
+
+/// Copy scenario profile metadata from one instruction to another.
+/// This copies the entire !prof.scenario metadata from Src to Dst.
+/// If Dst already has !prof.scenario, it will be overwritten.
+/// \param Src The source instruction to copy from.
+/// \param Dst The destination instruction to copy to.
+LLVM_ABI void copyScenarioProfileMD(const Instruction &Src, Instruction &Dst);
+
 } // namespace llvm
 #endif

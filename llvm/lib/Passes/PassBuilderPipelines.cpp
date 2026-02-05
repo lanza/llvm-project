@@ -23,6 +23,7 @@
 #include "llvm/Analysis/GlobalsModRef.h"
 #include "llvm/Analysis/InlineAdvisor.h"
 #include "llvm/Analysis/InstCount.h"
+#include "llvm/Analysis/MultiScenarioProfileInfo.h"
 #include "llvm/Analysis/ProfileSummaryInfo.h"
 #include "llvm/Analysis/ScopedNoAliasAA.h"
 #include "llvm/Analysis/TypeBasedAliasAnalysis.h"
@@ -869,8 +870,14 @@ void PassBuilder::addPGOInstrPasses(ModulePassManager &MPM,
 
   if (!RunProfileGen) {
     assert(!ProfileFile.empty() && "Profile use expecting a profile file!");
-    MPM.addPass(
-        PGOInstrumentationUse(ProfileFile, ProfileRemappingFile, IsCS, FS));
+    // Check if we have multi-scenario profiles configured in PGOOptions.
+    if (PGOOpt && !PGOOpt->ScenarioProfiles.empty()) {
+      MPM.addPass(PGOInstrumentationUse(PGOOpt->ScenarioProfiles,
+                                        ProfileRemappingFile, IsCS, FS));
+    } else {
+      MPM.addPass(
+          PGOInstrumentationUse(ProfileFile, ProfileRemappingFile, IsCS, FS));
+    }
     // Cache ProfileSummaryAnalysis once to avoid the potential need to insert
     // RequireAnalysisPass for PSI before subsequent non-module passes.
     MPM.addPass(RequireAnalysisPass<ProfileSummaryAnalysis, Module>());
@@ -906,8 +913,14 @@ void PassBuilder::addPGOInstrPassesForO0(ModulePassManager &MPM,
                                          std::string ProfileRemappingFile) {
   if (!RunProfileGen) {
     assert(!ProfileFile.empty() && "Profile use expecting a profile file!");
-    MPM.addPass(
-        PGOInstrumentationUse(ProfileFile, ProfileRemappingFile, IsCS, FS));
+    // Check if we have multi-scenario profiles configured in PGOOptions.
+    if (PGOOpt && !PGOOpt->ScenarioProfiles.empty()) {
+      MPM.addPass(PGOInstrumentationUse(PGOOpt->ScenarioProfiles,
+                                        ProfileRemappingFile, IsCS, FS));
+    } else {
+      MPM.addPass(
+          PGOInstrumentationUse(ProfileFile, ProfileRemappingFile, IsCS, FS));
+    }
     // Cache ProfileSummaryAnalysis once to avoid the potential need to insert
     // RequireAnalysisPass for PSI before subsequent non-module passes.
     MPM.addPass(RequireAnalysisPass<ProfileSummaryAnalysis, Module>());

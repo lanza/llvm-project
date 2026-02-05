@@ -1,0 +1,35 @@
+# IR level Instrumentation profile for multi-scenario equivalence test
+# This profile verifies that single-scenario multi-scenario PGO produces
+# identical branch weights to single-profile PGO mode.
+:ir
+
+# test_simple_branch: Entry count 1000, branch weights 800 (then) / 200 (else)
+test_simple_branch
+146835647075900052
+2
+800
+200
+
+# test_nested_branch: Entry count 2000
+# Outer branch: 1200 (then) / 800 (else)
+# Inner1 (in outer.then): 900 (then) / 300 (else) = 1200 total
+# Inner2 (in outer.else): 500 (then) / 300 (else) = 800 total
+# Counter order: inner.then, inner.else, inner2.else, inner2.then
+test_nested_branch
+798733566896545641
+4
+900
+300
+300
+500
+
+# test_switch_branch: Entry count 500
+# Switch weights: default=50, case1=150, case2=200, case3=100
+# Counter order: sw.case2, sw.case3, sw.case1, sw.default
+test_switch_branch
+536873293052540031
+4
+200
+100
+150
+50

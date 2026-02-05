@@ -1,0 +1,17 @@
+# IR level Instrumentation Flag
+# Startup profile for startup_only function.
+# Function is called 100 times during startup with varied branch behavior.
+:ir
+
+startup_only
+# Func Hash:
+1124680650380144322
+# Num Counters:
+3
+# Counter Values:
+# Counter 0 (entry): 100 total calls
+100
+# Counter 1 (enable_debug): 20 times debug was enabled
+20
+# Counter 2 (skip_debug): 50 times debug was skipped
+50

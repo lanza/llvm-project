@@ -1,0 +1,105 @@
+# IR level Instrumentation Flag
+# This profile contains carefully chosen, distinct values to verify
+# that NO counts are synthesized or invented by PGO.
+# All values are unique primes or distinctive numbers that are
+# unlikely to be "guessed" or synthesized.
+:ir
+
+# =============================================================================
+# test_branch: Simple conditional branch
+# Counter layout (non-entry-first mode):
+#   Counter 0: if.then count (701)
+#   Counter 1: if.else count (296)
+#   Entry = C0 + C1 = 701 + 296 = 997
+# Expected branch weights: then=701, else=296
+# =============================================================================
+test_branch
+146835647075900052
+2
+701
+296
+
+# =============================================================================
+# test_select: Select instruction
+# Counter layout (entry-first mode):
+#   Counter 0: entry count (1009)
+#   Counter 1: select true count (503)
+#   Select false = C0 - C1 = 1009 - 503 = 506
+# Expected select weights: true=503, false=506
+# =============================================================================
+test_select
+382993475055910911
+2
+1009
+503
+
+# =============================================================================
+# test_switch: Switch statement with 3 cases + default
+# Counter layout (non-entry-first mode):
+#   Counter 0: sw.case2 count (401)
+#   Counter 1: sw.case3 count (509)
+#   Counter 2: sw.case1 count (307)
+#   Counter 3: sw.default count (786)
+#   Entry = C0 + C1 + C2 + C3 = 401 + 509 + 307 + 786 = 2003
+# Expected switch weights: default=786, case1=307, case2=401, case3=509
+# =============================================================================
+test_switch
+536873293052540031
+4
+401
+509
+307
+786
+
+# =============================================================================
+# test_complex: Nested branches with select
+# Counter layout (non-entry-first mode):
+#   Counter 0: inner.then1 count (1013)
+#   Counter 1: inner.else1 count (876)
+#   Counter 2: inner.then2 count (601)
+#   Counter 3: inner.else2 count (511)
+#   Counter 4: select true count (409)
+#
+# Derived values:
+#   Entry = (C0+C1) + (C2+C3) = 1889 + 1112 = 3001
+#   outer.then = C0 + C1 = 1013 + 876 = 1889
+#   outer.else = C2 + C3 = 601 + 511 = 1112
+#   inner.then1 = 1013, inner.else1 = 876
+#   inner.then2 = 601, inner.else2 = 511
+#   select.true = 409, select.false = 1112 - 409 = 703
+#
+# Expected branch weights:
+#   outer branch: then=1889, else=1112
+#   inner1 branch: then=1013, else=876
+#   inner2 branch: then=601, else=511
+#   select: true=409, false=703
+# =============================================================================
+test_complex
+631255613454419228
+5
+1013
+876
+601
+511
+409
+
+# =============================================================================
+# test_multi_select: Multiple selects in sequence
+# Counter layout (entry-first mode):
+#   Counter 0: entry count (5003)
+#   Counter 1: sel1 true count (2017)
+#   Counter 2: sel2 true count (1601)
+#   Counter 3: sel3 true count (907)
+#
+# Derived values:
+#   sel1: true=2017, false=5003-2017=2986
+#   sel2: true=1601, false=5003-1601=3402
+#   sel3: true=907, false=5003-907=4096
+# =============================================================================
+test_multi_select
+494545323557912575
+4
+5003
+2017
+1601
+907

@@ -1,0 +1,29 @@
+# IR level Instrumentation profile for multi-scenario mixed weight counts test.
+# This profile represents the STEADY scenario.
+#
+# func_with_branch: 2 counters (if.then, if.else)
+# - Entry called 100 times, branch taken 30 times (30% true, 70% false)
+# - Counter 0 (if.then): 30
+# - Counter 1 (if.else): 70
+#
+# func_with_switch: 4 counters (case2, case3, case1, default)
+# - Entry called 100 times, switch distributed differently across cases
+# - Counter 0 (case2): 60
+# - Counter 1 (case3): 20
+# - Counter 2 (case1): 15
+# - Counter 3 (default): 5
+:ir
+
+func_with_branch
+146835647075900052
+2
+30
+70
+
+func_with_switch
+536873293052540031
+4
+60
+20
+15
+5

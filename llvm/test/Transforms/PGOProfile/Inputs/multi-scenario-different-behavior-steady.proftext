@@ -1,0 +1,21 @@
+# Profile for steady-state scenario - DIFFERENT behavior from startup
+#
+# During steady state, the validate_and_process function operates normally
+# with rare errors (e.g., occasional invalid inputs).
+# Success path is taken 95% of the time.
+#
+# Function is called 100 times:
+# - error_handler path: 5 times (5% - rare errors in normal operation)
+# - process path: 95 times (95% - hot path during steady state)
+#
+# Counter layout (from instrumentation):
+# - Counter 0: process block (false/success path)
+# - Counter 1: error_handler block (true/error path)
+:ir
+validate_and_process
+146835647075900052
+2
+# Counter 0: process (success) path count = 95
+95
+# Counter 1: error_handler (error) path count = 5
+5

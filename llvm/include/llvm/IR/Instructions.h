@@ -17,9 +17,11 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/Bitfields.h"
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/MapVector.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallVector.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/Twine.h"
 #include "llvm/ADT/iterator.h"
 #include "llvm/ADT/iterator_range.h"
@@ -3543,6 +3545,11 @@ public:
 class SwitchInstProfUpdateWrapper {
   SwitchInst &SI;
   std::optional<SmallVector<uint32_t, 8>> Weights;
+  // Map from scenario name to weights for !prof.scenario metadata.
+  // Use StringMap which owns its string keys (unlike StringRef which would
+  // point to MDString memory that may be deallocated before the wrapper's
+  // destructor).
+  std::optional<StringMap<SmallVector<uint32_t, 8>>> ScenarioWeights;
   bool Changed = false;
 
 protected:
@@ -3556,10 +3563,7 @@ public:
 
   SwitchInstProfUpdateWrapper(SwitchInst &SI) : SI(SI) { init(); }
 
-  ~SwitchInstProfUpdateWrapper() {
-    if (Changed && Weights.has_value() && Weights->size() >= 2)
-      setBranchWeights(SI, Weights.value(), /*IsExpected=*/false);
-  }
+  LLVM_ABI ~SwitchInstProfUpdateWrapper();
 
   /// Delegate the call to the underlying SwitchInst::removeCase() and remove
   /// correspondent branch weight.

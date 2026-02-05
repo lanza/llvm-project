@@ -74,6 +74,7 @@
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/KnownBits.h"
+#include "llvm/Support/MathExtras.h"
 #include "llvm/Support/raw_ostream.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/ValueMapper.h"
@@ -219,6 +220,7 @@ bool llvm::ConstantFoldTerminator(BasicBlock *BB, bool DeleteDeadConditions,
       if (It->getCaseSuccessor() == DefaultDest) {
         MDNode *MD = getValidBranchWeightMDNode(*SI);
         unsigned NCases = SI->getNumCases();
+        unsigned Idx = It->getCaseIndex();
         // Fold the case metadata into the default if there will be any branches
         // left, unless the metadata doesn't match the switch.
         if (NCases > 1 && MD) {
@@ -227,13 +229,27 @@ bool llvm::ConstantFoldTerminator(BasicBlock *BB, bool DeleteDeadConditions,
           extractBranchWeights(MD, Weights);
 
           // Merge weight of this case to the default weight.
-          unsigned Idx = It->getCaseIndex();
-          // TODO: Add overflow check.
-          Weights[0] += Weights[Idx + 1];
+          Weights[0] = SaturatingAdd(Weights[0], Weights[Idx + 1]);
           // Remove weight for this case.
           std::swap(Weights[Idx + 1], Weights.back());
           Weights.pop_back();
           setBranchWeights(*SI, Weights, hasBranchWeightOrigin(MD));
+        }
+        // Also update !prof.scenario metadata if present.
+        SmallVector<StringRef> ScenNames;
+        getProfileScenarioNames(*SI, ScenNames);
+        for (StringRef ScenName : ScenNames) {
+          SmallVector<uint32_t, 8> ScenWeights;
+          if (extractScenarioBranchWeights(*SI, ScenName, ScenWeights) &&
+              ScenWeights.size() == SI->getNumSuccessors()) {
+            // Merge weight of this case to the default weight.
+            ScenWeights[0] =
+                SaturatingAdd(ScenWeights[0], ScenWeights[Idx + 1]);
+            // Remove weight for this case.
+            std::swap(ScenWeights[Idx + 1], ScenWeights.back());
+            ScenWeights.pop_back();
+            setScenarioBranchWeights(*SI, ScenName, ScenWeights);
+          }
         }
         // Remove this entry.
         BasicBlock *ParentBB = SI->getParent();

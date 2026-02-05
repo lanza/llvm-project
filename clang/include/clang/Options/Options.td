@@ -1811,6 +1811,16 @@ def fprofile_remapping_file_EQ : Joined<["-"], "fprofile-remapping-file=">,
     MetaVarName<"<file>">,
     HelpText<"Use the remappings described in <file> to match the profile data against names in the program">,
     MarshallingInfoString<CodeGenOpts<"ProfileRemappingFile">>;
+def fpgo_scenario_profiles_EQ : Joined<["-"], "fpgo-scenario-profiles=">,
+    Group<f_Group>, Visibility<[ClangOption, CC1Option]>,
+    MetaVarName<"<name:file,...>">,
+    HelpText<"Multi-scenario IRPGO profiles as name:path pairs (e.g., startup:startup.profdata,steady:steady.profdata)">,
+    MarshallingInfoString<CodeGenOpts<"PGOScenarioProfiles">>;
+def fpgo_primary_scenario_EQ : Joined<["-"], "fpgo-primary-scenario=">,
+    Group<f_Group>, Visibility<[ClangOption, CC1Option]>,
+    MetaVarName<"<name>">,
+    HelpText<"Primary scenario for multi-scenario IRPGO optimization">,
+    MarshallingInfoString<CodeGenOpts<"PGOPrimaryScenario">>;
 defm coverage_mapping : BoolFOption<"coverage-mapping",
   CodeGenOpts<"CoverageMapping">, DefaultFalse,
   PosFlag<SetTrue, [], [ClangOption, CC1Option],

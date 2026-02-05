@@ -20,9 +20,11 @@
 #include "llvm/IR/PassManager.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Compiler.h"
+#include "llvm/Support/PGOOptions.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace llvm {
 
@@ -66,8 +68,18 @@ private:
 /// The profile annotation (profile-instr-use) pass for IR based PGO.
 class PGOInstrumentationUse : public PassInfoMixin<PGOInstrumentationUse> {
 public:
+  /// Standard constructor for single-profile mode (backward compatible).
   LLVM_ABI
   PGOInstrumentationUse(std::string Filename = "",
+                        std::string RemappingFilename = "", bool IsCS = false,
+                        IntrusiveRefCntPtr<vfs::FileSystem> FS = nullptr);
+
+  /// Constructor for multi-scenario profile mode.
+  /// The primary scenario profile (if any) will be applied to IR as before.
+  /// All scenario profiles will be made available via
+  /// MultiScenarioProfileAnalysis.
+  LLVM_ABI
+  PGOInstrumentationUse(ArrayRef<ProfileScenarioInfo> ScenarioProfiles,
                         std::string RemappingFilename = "", bool IsCS = false,
                         IntrusiveRefCntPtr<vfs::FileSystem> FS = nullptr);
 
@@ -79,6 +91,10 @@ private:
   // If this is a context sensitive instrumentation.
   bool IsCS;
   IntrusiveRefCntPtr<vfs::FileSystem> FS;
+
+  // Multi-scenario profile support.
+  std::vector<ProfileScenarioInfo> ScenarioProfiles;
+  bool UseMultiScenario = false;
 };
 
 /// The indirect function call promotion pass.

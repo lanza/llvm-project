@@ -1,0 +1,13 @@
+# IR level Instrumentation Flag
+:ir
+:entry_first
+test_select
+# Func Hash:
+431494653771059100
+# Num Counters:
+3
+# Counter Values:
+# All zeros - function not called in steady scenario
+0
+0
+0

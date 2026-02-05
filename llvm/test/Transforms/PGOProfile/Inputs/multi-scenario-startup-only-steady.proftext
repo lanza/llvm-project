@@ -1,0 +1,16 @@
+# IR level Instrumentation Flag
+# Steady state profile for startup_only function.
+# Function has ZERO counts - never called during steady state.
+# This is expected for initialization/config loading functions.
+:ir
+
+startup_only
+# Func Hash:
+1124680650380144322
+# Num Counters:
+3
+# Counter Values:
+# All counters are zero - function not executed in steady state
+0
+0
+0

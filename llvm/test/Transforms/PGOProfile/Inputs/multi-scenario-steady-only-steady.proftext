@@ -1,0 +1,15 @@
+# IR level Instrumentation Flag
+# This profile represents the steady-state scenario where the function is called.
+# The function is called 500 times total (simulating request handler traffic),
+# with the branch taken 350 times (70% success rate).
+:ir
+steady_only_func
+# Function hash (matches instrumented IR)
+146835647075900052
+# Number of counters
+2
+# Counter values:
+# Entry count: 500 (function called 500 times during steady state)
+500
+# Then-branch count: 350 (success path taken 350 times, so else-branch = 500 - 350 = 150)
+350

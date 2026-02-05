@@ -534,6 +534,7 @@ private:
   void visitDereferenceableMetadata(Instruction &I, MDNode *MD);
   void visitNofreeMetadata(Instruction &I, MDNode *MD);
   void visitProfMetadata(Instruction &I, MDNode *MD);
+  void visitProfScenarioMetadata(Instruction &I, MDNode *MD);
   void visitCallStackMetadata(MDNode *MD);
   void visitMemProfMetadata(Instruction &I, MDNode *MD);
   void visitCallsiteMetadata(Instruction &I, MDNode *MD);
@@ -2720,6 +2721,58 @@ void Verifier::verifyFunctionMetadata(
             "expected a constant integer operand for !kcfi_type", MD);
       Check(cast<ConstantInt>(C)->getBitWidth() == 32,
             "expected a 32-bit integer constant operand for !kcfi_type", MD);
+    } else if (Pair.first == LLVMContext::MD_prof_scenario) {
+      // Function-level !prof.scenario format:
+      // !{!"scenario_name1", !{!"function_entry_count", i64, ...},
+      //   !"scenario_name2", !{!"function_entry_count", i64, ...}, ...}
+      MDNode *MD = Pair.second;
+      Check(MD->getNumOperands() >= 2,
+            "function !prof.scenario should have at least 2 operands", MD);
+      Check(MD->getNumOperands() % 2 == 0,
+            "function !prof.scenario should have even number of operands", MD);
+
+      for (unsigned i = 0; i + 1 < MD->getNumOperands(); i += 2) {
+        // Validate scenario name
+        Check(MD->getOperand(i) != nullptr,
+              "function !prof.scenario scenario name should not be null", MD);
+        Check(isa<MDString>(MD->getOperand(i)),
+              "function !prof.scenario scenario name should be a string", MD);
+
+        // Validate entry count metadata
+        Check(MD->getOperand(i + 1) != nullptr,
+              "function !prof.scenario entry count should not be null", MD);
+        auto *EntryMD = dyn_cast<MDNode>(MD->getOperand(i + 1));
+        Check(EntryMD,
+              "function !prof.scenario entry count should be an MDNode", MD);
+        Check(EntryMD->getNumOperands() >= 2,
+              "function !prof.scenario entry count should have at least 2 "
+              "operands",
+              MD);
+
+        // Validate entry count label
+        Check(EntryMD->getOperand(0) != nullptr,
+              "function !prof.scenario entry count label should not be null",
+              MD);
+        auto *Label = dyn_cast<MDString>(EntryMD->getOperand(0));
+        Check(Label,
+              "function !prof.scenario entry count should start with a string",
+              MD);
+        Check(Label->getString() == MDProfLabels::FunctionEntryCount ||
+                  Label->getString() ==
+                      MDProfLabels::SyntheticFunctionEntryCount,
+              "function !prof.scenario should have 'function_entry_count' or "
+              "'synthetic_function_entry_count'",
+              MD);
+
+        // Validate entry count value
+        Check(EntryMD->getOperand(1) != nullptr,
+              "function !prof.scenario entry count value should not be null",
+              MD);
+        Check(
+            isa<ConstantAsMetadata>(EntryMD->getOperand(1)),
+            "expected integer argument to function !prof.scenario entry count",
+            MD);
+      }
     }
   }
 }
@@ -5334,6 +5387,87 @@ void Verifier::visitProfMetadata(Instruction &I, MDNode *MD) {
   }
 }
 
+void Verifier::visitProfScenarioMetadata(Instruction &I, MDNode *MD) {
+  // !prof.scenario format:
+  // !{!"scenario_name1", !{!"branch_weights", i32, ...},
+  //   !"scenario_name2", !{!"branch_weights", i32, ...}, ...}
+
+  Check(MD->getNumOperands() >= 2,
+        "!prof.scenario should have at least 2 operands (name + weights)", MD);
+
+  Check(MD->getNumOperands() % 2 == 0,
+        "!prof.scenario should have an even number of operands (name/weights "
+        "pairs)",
+        MD);
+
+  auto GetBranchingTerminatorNumOperands = [&]() {
+    unsigned ExpectedNumOperands = 0;
+    if (BranchInst *BI = dyn_cast<BranchInst>(&I))
+      ExpectedNumOperands = BI->getNumSuccessors();
+    else if (SwitchInst *SI = dyn_cast<SwitchInst>(&I))
+      ExpectedNumOperands = SI->getNumSuccessors();
+    else if (isa<CallInst>(&I))
+      ExpectedNumOperands = 1;
+    else if (IndirectBrInst *IBI = dyn_cast<IndirectBrInst>(&I))
+      ExpectedNumOperands = IBI->getNumDestinations();
+    else if (isa<SelectInst>(&I))
+      ExpectedNumOperands = 2;
+    else if (CallBrInst *CI = dyn_cast<CallBrInst>(&I))
+      ExpectedNumOperands = CI->getNumSuccessors();
+    else if (isa<InvokeInst>(&I))
+      ExpectedNumOperands = 1; // Invoke can have 1 or 2
+    return ExpectedNumOperands;
+  };
+
+  unsigned ExpectedNumWeights = GetBranchingTerminatorNumOperands();
+  Check(ExpectedNumWeights != 0 || isa<InvokeInst>(I),
+        "!prof.scenario should only appear on branching instructions", MD);
+
+  // Validate each scenario entry
+  for (unsigned i = 0; i + 1 < MD->getNumOperands(); i += 2) {
+    // First element of pair should be a scenario name string
+    Check(MD->getOperand(i) != nullptr,
+          "!prof.scenario scenario name should not be null", MD);
+    auto *ScenName = dyn_cast<MDString>(MD->getOperand(i));
+    Check(ScenName, "!prof.scenario scenario name should be a string", MD);
+
+    // Second element of pair should be branch_weights metadata
+    Check(MD->getOperand(i + 1) != nullptr,
+          "!prof.scenario weights should not be null", MD);
+    auto *WeightsMD = dyn_cast<MDNode>(MD->getOperand(i + 1));
+    Check(WeightsMD, "!prof.scenario weights should be an MDNode", MD);
+
+    // Validate the nested branch_weights
+    Check(WeightsMD->getNumOperands() >= 2,
+          "!prof.scenario weights should have at least 2 operands", MD);
+    Check(WeightsMD->getOperand(0) != nullptr,
+          "!prof.scenario weights first operand should not be null", MD);
+    auto *WeightsName = dyn_cast<MDString>(WeightsMD->getOperand(0));
+    Check(WeightsName, "!prof.scenario weights should start with a string", MD);
+    Check(WeightsName->getString() == MDProfLabels::BranchWeights,
+          "!prof.scenario weights should be 'branch_weights'", MD);
+
+    // Check weight count matches successor count
+    unsigned NumWeights = getNumBranchWeights(*WeightsMD);
+    if (isa<InvokeInst>(&I)) {
+      Check(NumWeights == 1 || NumWeights == 2,
+            "Wrong number of !prof.scenario weights for invoke", MD);
+    } else if (ExpectedNumWeights != 0) {
+      Check(NumWeights == ExpectedNumWeights,
+            "Wrong number of !prof.scenario weights", MD);
+    }
+
+    // Check each weight is a constant int
+    for (unsigned j = getBranchWeightOffset(WeightsMD);
+         j < WeightsMD->getNumOperands(); ++j) {
+      auto &MDO = WeightsMD->getOperand(j);
+      Check(MDO, "!prof.scenario weight operand should not be null", MD);
+      Check(mdconst::dyn_extract<ConstantInt>(MDO),
+            "!prof.scenario weight operand is not a const int", MD);
+    }
+  }
+}
+
 void Verifier::visitDIAssignIDMetadata(Instruction &I, MDNode *MD) {
   assert(I.hasMetadata(LLVMContext::MD_DIAssignID));
   // DIAssignID metadata must be attached to either an alloca or some form of
@@ -5779,6 +5913,9 @@ void Verifier::visitInstruction(Instruction &I) {
 
   if (MDNode *MD = I.getMetadata(LLVMContext::MD_prof))
     visitProfMetadata(I, MD);
+
+  if (MDNode *MD = I.getMetadata(LLVMContext::MD_prof_scenario))
+    visitProfScenarioMetadata(I, MD);
 
   if (MDNode *MD = I.getMetadata(LLVMContext::MD_memprof))
     visitMemProfMetadata(I, MD);

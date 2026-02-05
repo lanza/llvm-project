@@ -4140,6 +4140,21 @@ void SwitchInst::growOperands() {
   growHungoffUses(ReservedSpace, /*WithExtraValues=*/true);
 }
 
+SwitchInstProfUpdateWrapper::~SwitchInstProfUpdateWrapper() {
+  if (Changed) {
+    if (Weights.has_value() && Weights->size() >= 2)
+      setBranchWeights(SI, Weights.value(), /*IsExpected=*/false);
+
+    // Also update scenario weights
+    if (ScenarioWeights.has_value()) {
+      for (const auto &[Name, ScenWts] : *ScenarioWeights) {
+        if (ScenWts.size() >= 2)
+          setScenarioBranchWeights(SI, Name, ScenWts);
+      }
+    }
+  }
+}
+
 void SwitchInstProfUpdateWrapper::init() {
   MDNode *ProfileData = getBranchWeightMDNode(SI);
   if (!ProfileData)
@@ -4154,6 +4169,20 @@ void SwitchInstProfUpdateWrapper::init() {
   if (!extractBranchWeights(ProfileData, Weights))
     return;
   this->Weights = std::move(Weights);
+
+  // Also extract scenario weights from !prof.scenario
+  SmallVector<StringRef> ScenNames;
+  getProfileScenarioNames(SI, ScenNames);
+  if (!ScenNames.empty()) {
+    ScenarioWeights.emplace();
+    for (StringRef Name : ScenNames) {
+      SmallVector<uint32_t, 8> ScenWts;
+      if (extractScenarioBranchWeights(SI, Name, ScenWts) &&
+          ScenWts.size() == SI.getNumSuccessors()) {
+        (*ScenarioWeights)[Name] = std::move(ScenWts);
+      }
+    }
+  }
 }
 
 SwitchInst::CaseIt
@@ -4168,6 +4197,16 @@ SwitchInstProfUpdateWrapper::removeCase(SwitchInst::CaseIt I) {
     (*Weights)[I->getCaseIndex() + 1] = Weights->back();
     Weights->pop_back();
   }
+  // Also update scenario weights
+  if (ScenarioWeights) {
+    Changed = true;
+    for (auto &[Name, ScenWts] : *ScenarioWeights) {
+      if (ScenWts.size() == SI.getNumSuccessors()) {
+        ScenWts[I->getCaseIndex() + 1] = ScenWts.back();
+        ScenWts.pop_back();
+      }
+    }
+  }
   return SI.removeCase(I);
 }
 
@@ -4176,6 +4215,16 @@ void SwitchInstProfUpdateWrapper::replaceDefaultDest(SwitchInst::CaseIt I) {
   if (Weights) {
     auto Weight = getSuccessorWeight(I->getCaseIndex() + 1);
     (*Weights)[0] = Weight.value();
+    Changed = true;
+  }
+  // Also update scenario weights - copy the case weight to the default position
+  if (ScenarioWeights) {
+    for (auto &[Name, ScenWts] : *ScenarioWeights) {
+      if (ScenWts.size() == SI.getNumSuccessors()) {
+        ScenWts[0] = ScenWts[I->getCaseIndex() + 1];
+      }
+    }
+    Changed = true;
   }
 
   SI.setDefaultDest(DestBlock);
@@ -4197,6 +4246,14 @@ void SwitchInstProfUpdateWrapper::addCase(
   if (Weights)
     assert(SI.getNumSuccessors() == Weights->size() &&
            "num of prof branch_weights must accord with num of successors");
+
+  // Also add a default weight for each scenario
+  if (ScenarioWeights) {
+    Changed = true;
+    for (auto &[Name, ScenWts] : *ScenarioWeights) {
+      ScenWts.push_back(0); // Use 0 to indicate no profile data for new case
+    }
+  }
 }
 
 Instruction::InstListType::iterator
@@ -4205,6 +4262,8 @@ SwitchInstProfUpdateWrapper::eraseFromParent() {
   Changed = false;
   if (Weights)
     Weights->resize(0);
+  if (ScenarioWeights)
+    ScenarioWeights->clear();
   return SI.eraseFromParent();
 }
 

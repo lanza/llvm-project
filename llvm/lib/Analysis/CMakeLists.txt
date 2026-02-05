@@ -120,6 +120,7 @@ add_llvm_component_library(LLVMAnalysis
   ModelUnderTrainingRunner.cpp
   ModuleDebugInfoPrinter.cpp
   ModuleSummaryAnalysis.cpp
+  MultiScenarioProfileInfo.cpp
   MustExecute.cpp
   NoInferenceModelRunner.cpp
   ObjCARCAliasAnalysis.cpp

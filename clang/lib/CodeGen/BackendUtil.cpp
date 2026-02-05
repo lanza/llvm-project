@@ -139,6 +139,50 @@ static std::string getProfileGenName(const CodeGenOptions &CodeGenOpts) {
   return FileName;
 }
 
+// Parse multi-scenario IRPGO profile specifications.
+// Format: "name:path,name:path,..." or just "path" for single scenario.
+static std::vector<llvm::ProfileScenarioInfo>
+parseScenarioProfiles(StringRef ScenarioProfilesSpec,
+                      StringRef PrimaryScenario) {
+  std::vector<llvm::ProfileScenarioInfo> Scenarios;
+  if (ScenarioProfilesSpec.empty())
+    return Scenarios;
+
+  SmallVector<StringRef, 4> Specs;
+  ScenarioProfilesSpec.split(Specs, ',');
+
+  for (StringRef Spec : Specs) {
+    llvm::ProfileScenarioInfo Info;
+    // Check if it's "name:path" or just "path"
+    auto [First, Second] = Spec.split(':');
+    if (Second.empty()) {
+      // Just a path, use "default" as name
+      Info.Name = "default";
+      Info.FilePath = First.str();
+    } else {
+      Info.Name = First.str();
+      Info.FilePath = Second.str();
+    }
+    Info.Weight = 1.0;
+    Info.IsPrimary = (!PrimaryScenario.empty() && Info.Name == PrimaryScenario);
+    Scenarios.push_back(std::move(Info));
+  }
+
+  // If no primary specified, mark the first one as primary.
+  if (!Scenarios.empty()) {
+    bool HasPrimary = false;
+    for (const auto &S : Scenarios)
+      if (S.IsPrimary) {
+        HasPrimary = true;
+        break;
+      }
+    if (!HasPrimary)
+      Scenarios.front().IsPrimary = true;
+  }
+
+  return Scenarios;
+}
+
 namespace {
 
 class EmitAssemblyHelper {
@@ -844,6 +888,27 @@ void EmitAssemblyHelper::RunOptimizationPipeline(
                         CodeGenOpts.MemoryProfileUsePath, PGOOptions::IRUse,
                         CSAction, ClPGOColdFuncAttr,
                         CodeGenOpts.DebugInfoForProfiling);
+  } else if (!CodeGenOpts.PGOScenarioProfiles.empty()) {
+    // -fpgo-scenario-profiles: Multi-scenario IRPGO.
+    auto ScenarioProfiles = parseScenarioProfiles(
+        CodeGenOpts.PGOScenarioProfiles, CodeGenOpts.PGOPrimaryScenario);
+    // Find primary scenario's profile path for backward compatibility.
+    std::string PrimaryProfilePath;
+    for (const auto &Scen : ScenarioProfiles) {
+      if (Scen.IsPrimary) {
+        PrimaryProfilePath = Scen.FilePath;
+        break;
+      }
+    }
+    if (PrimaryProfilePath.empty() && !ScenarioProfiles.empty())
+      PrimaryProfilePath = ScenarioProfiles.front().FilePath;
+
+    PGOOpt =
+        PGOOptions(PrimaryProfilePath, "", CodeGenOpts.ProfileRemappingFile,
+                   CodeGenOpts.MemoryProfileUsePath, PGOOptions::IRUse,
+                   PGOOptions::NoCSAction, ClPGOColdFuncAttr,
+                   CodeGenOpts.DebugInfoForProfiling);
+    PGOOpt->ScenarioProfiles = std::move(ScenarioProfiles);
   } else if (!CodeGenOpts.SampleProfileFile.empty())
     // -fprofile-sample-use
     PGOOpt = PGOOptions(

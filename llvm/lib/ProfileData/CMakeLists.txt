@@ -13,6 +13,7 @@ add_llvm_component_library(LLVMProfileData
   MemProfRadixTree.cpp
   MemProfSummary.cpp
   MemProfSummaryBuilder.cpp
+  MultiScenarioInstrProfReader.cpp
   PGOCtxProfReader.cpp
   PGOCtxProfWriter.cpp
   ProfileSummaryBuilder.cpp

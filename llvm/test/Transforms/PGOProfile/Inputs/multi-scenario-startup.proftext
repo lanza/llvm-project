@@ -1,0 +1,30 @@
+# Profile for startup scenario
+# REAL DATA for: func_startup_only, func_both_scenarios, func_with_switch
+# ZERO DATA for: func_steady_only (not called in startup)
+:ir
+func_startup_only
+784007059655560962
+2
+100
+80
+
+func_steady_only
+784007059655560962
+2
+0
+0
+
+func_both_scenarios
+146835647075900052
+2
+30
+20
+
+func_with_switch
+536873293052540031
+4
+0
+10
+20
+30
+

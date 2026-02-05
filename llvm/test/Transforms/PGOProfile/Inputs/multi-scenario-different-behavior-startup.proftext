@@ -1,0 +1,21 @@
+# Profile for startup scenario - DIFFERENT behavior from steady state
+#
+# During startup, the validate_and_process function encounters many errors
+# (e.g., configuration validation failures, initialization issues).
+# Error path is taken 80% of the time.
+#
+# Function is called 100 times:
+# - error_handler path: 80 times (80% - high error rate during init)
+# - process path: 20 times (20% - success rate)
+#
+# Counter layout (from instrumentation):
+# - Counter 0: process block (false/success path)
+# - Counter 1: error_handler block (true/error path)
+:ir
+validate_and_process
+146835647075900052
+2
+# Counter 0: process (success) path count = 20
+20
+# Counter 1: error_handler (error) path count = 80
+80

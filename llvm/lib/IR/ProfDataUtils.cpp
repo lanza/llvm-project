@@ -405,3 +405,245 @@ void llvm::applyProfMetadataIfEnabled(
     }
   }
 }
+
+//===----------------------------------------------------------------------===//
+// Multi-Scenario Profile Metadata (prof.scenario) Support
+//===----------------------------------------------------------------------===//
+
+// Format of !prof.scenario metadata:
+// !prof.scenario !{!"scenario_name1", !{!"branch_weights", i32, i32, ...},
+//                  !"scenario_name2", !{!"branch_weights", i32, i32, ...}, ...}
+//
+// Each scenario is represented as a pair of operands:
+// 1. MDString with the scenario name (e.g., "startup")
+// 2. MDNode containing branch_weights metadata
+
+bool llvm::hasScenarioProfMD(const Instruction &I) {
+  return I.hasMetadata(LLVMContext::MD_prof_scenario);
+}
+
+MDNode *llvm::getScenarioProfileMD(const Instruction &I,
+                                   StringRef ScenarioName) {
+  MDNode *ProfScenario = I.getMetadata(LLVMContext::MD_prof_scenario);
+  if (!ProfScenario)
+    return nullptr;
+
+  // Iterate through pairs of (scenario_name, branch_weights)
+  unsigned NumOps = ProfScenario->getNumOperands();
+  for (unsigned i = 0; i + 1 < NumOps; i += 2) {
+    auto *ScenName = dyn_cast<MDString>(ProfScenario->getOperand(i));
+    if (!ScenName)
+      continue;
+
+    if (ScenName->getString() == ScenarioName) {
+      auto *WeightsMD = dyn_cast<MDNode>(ProfScenario->getOperand(i + 1));
+      return WeightsMD;
+    }
+  }
+
+  return nullptr;
+}
+
+bool llvm::extractScenarioBranchWeights(const Instruction &I,
+                                        StringRef ScenarioName,
+                                        SmallVectorImpl<uint32_t> &Weights) {
+  Weights.clear();
+  MDNode *WeightsMD = getScenarioProfileMD(I, ScenarioName);
+  if (!WeightsMD)
+    return false;
+
+  return extractBranchWeights(WeightsMD, Weights);
+}
+
+void llvm::getProfileScenarioNames(const Instruction &I,
+                                   SmallVectorImpl<StringRef> &Names) {
+  Names.clear();
+  MDNode *ProfScenario = I.getMetadata(LLVMContext::MD_prof_scenario);
+  if (!ProfScenario)
+    return;
+
+  // Iterate through pairs of (scenario_name, branch_weights)
+  unsigned NumOps = ProfScenario->getNumOperands();
+  for (unsigned i = 0; i + 1 < NumOps; i += 2) {
+    auto *ScenName = dyn_cast<MDString>(ProfScenario->getOperand(i));
+    if (ScenName)
+      Names.push_back(ScenName->getString());
+  }
+}
+
+void llvm::setScenarioBranchWeights(Instruction &I, StringRef ScenarioName,
+                                    ArrayRef<uint32_t> Weights) {
+  LLVMContext &Ctx = I.getContext();
+  MDBuilder MDB(Ctx);
+
+  // Create the branch weights metadata for this scenario
+  MDNode *NewWeightsMD = MDB.createBranchWeights(Weights, /*IsExpected=*/false);
+
+  // Get existing !prof.scenario metadata
+  MDNode *ExistingProfScenario = I.getMetadata(LLVMContext::MD_prof_scenario);
+
+  SmallVector<Metadata *, 8> NewOps;
+
+  if (ExistingProfScenario) {
+    // Copy existing entries, updating or skipping the one we're replacing
+    unsigned NumOps = ExistingProfScenario->getNumOperands();
+    bool Found = false;
+    for (unsigned i = 0; i + 1 < NumOps; i += 2) {
+      auto *ScenName = dyn_cast<MDString>(ExistingProfScenario->getOperand(i));
+      if (ScenName && ScenName->getString() == ScenarioName) {
+        // Replace this scenario's weights
+        NewOps.push_back(ScenName);
+        NewOps.push_back(NewWeightsMD);
+        Found = true;
+      } else {
+        // Keep existing scenario
+        NewOps.push_back(ExistingProfScenario->getOperand(i));
+        NewOps.push_back(ExistingProfScenario->getOperand(i + 1));
+      }
+    }
+
+    if (!Found) {
+      // Add new scenario
+      NewOps.push_back(MDB.createString(ScenarioName));
+      NewOps.push_back(NewWeightsMD);
+    }
+  } else {
+    // Create new !prof.scenario with just this scenario
+    NewOps.push_back(MDB.createString(ScenarioName));
+    NewOps.push_back(NewWeightsMD);
+  }
+
+  MDNode *NewProfScenario = MDNode::get(Ctx, NewOps);
+  I.setMetadata(LLVMContext::MD_prof_scenario, NewProfScenario);
+}
+
+//===----------------------------------------------------------------------===//
+// Startup/Steady Scenario APIs
+//===----------------------------------------------------------------------===//
+
+bool llvm::getStartupBranchWeights(const Instruction &I,
+                                   SmallVectorImpl<uint32_t> &Weights) {
+  return extractScenarioBranchWeights(I, "startup", Weights);
+}
+
+bool llvm::getSteadyBranchWeights(const Instruction &I,
+                                  SmallVectorImpl<uint32_t> &Weights) {
+  return extractScenarioBranchWeights(I, "steady", Weights);
+}
+
+/// Helper to get the function entry count for a specific scenario.
+static std::optional<uint64_t>
+getScenarioFunctionEntryCountImpl(const Function &F, StringRef ScenarioName) {
+  MDNode *ProfScenario = F.getMetadata(LLVMContext::MD_prof_scenario);
+  if (!ProfScenario)
+    return std::nullopt;
+
+  unsigned NumOps = ProfScenario->getNumOperands();
+  for (unsigned i = 0; i + 1 < NumOps; i += 2) {
+    auto *ScenName = dyn_cast<MDString>(ProfScenario->getOperand(i));
+    if (!ScenName || ScenName->getString() != ScenarioName)
+      continue;
+
+    auto *EntryMD = dyn_cast<MDNode>(ProfScenario->getOperand(i + 1));
+    if (!EntryMD || EntryMD->getNumOperands() < 2)
+      continue;
+
+    auto *Label = dyn_cast<MDString>(EntryMD->getOperand(0));
+    if (!Label ||
+        (Label->getString() != MDProfLabels::FunctionEntryCount &&
+         Label->getString() != MDProfLabels::SyntheticFunctionEntryCount))
+      continue;
+
+    auto *CountVal = mdconst::dyn_extract<ConstantInt>(EntryMD->getOperand(1));
+    if (CountVal)
+      return CountVal->getZExtValue();
+  }
+
+  return std::nullopt;
+}
+
+std::optional<uint64_t> llvm::getStartupFunctionEntryCount(const Function &F) {
+  return getScenarioFunctionEntryCountImpl(F, "startup");
+}
+
+std::optional<uint64_t> llvm::getSteadyFunctionEntryCount(const Function &F) {
+  return getScenarioFunctionEntryCountImpl(F, "steady");
+}
+
+void llvm::setScenarioFunctionEntryCount(Function &F, StringRef ScenarioName,
+                                         uint64_t Count) {
+  LLVMContext &Ctx = F.getContext();
+  MDBuilder MDB(Ctx);
+
+  // Create function_entry_count metadata for this scenario
+  MDNode *EntryCountMD = MDB.createFunctionEntryCount(Count, false, nullptr);
+
+  // Get existing !prof.scenario metadata
+  MDNode *ExistingProfScenario = F.getMetadata(LLVMContext::MD_prof_scenario);
+
+  SmallVector<Metadata *, 8> NewOps;
+
+  if (ExistingProfScenario) {
+    // Copy existing entries, updating or skipping the one we're replacing
+    unsigned NumOps = ExistingProfScenario->getNumOperands();
+    bool Found = false;
+    for (unsigned i = 0; i + 1 < NumOps; i += 2) {
+      auto *ScenName = dyn_cast<MDString>(ExistingProfScenario->getOperand(i));
+      if (ScenName && ScenName->getString() == ScenarioName) {
+        // Replace this scenario's entry count
+        NewOps.push_back(ScenName);
+        NewOps.push_back(EntryCountMD);
+        Found = true;
+      } else {
+        // Keep existing scenario
+        NewOps.push_back(ExistingProfScenario->getOperand(i));
+        NewOps.push_back(ExistingProfScenario->getOperand(i + 1));
+      }
+    }
+    if (!Found) {
+      // Add new scenario
+      NewOps.push_back(MDString::get(Ctx, ScenarioName));
+      NewOps.push_back(EntryCountMD);
+    }
+  } else {
+    // Create new prof.scenario with just this scenario
+    NewOps.push_back(MDString::get(Ctx, ScenarioName));
+    NewOps.push_back(EntryCountMD);
+  }
+
+  MDNode *NewProfScenario = MDNode::get(Ctx, NewOps);
+  F.setMetadata(LLVMContext::MD_prof_scenario, NewProfScenario);
+}
+
+/// Helper to check if a call is hot in a specific scenario.
+static bool isHotInScenario(const CallBase &CB, StringRef ScenarioName,
+                            uint64_t HotThreshold) {
+  SmallVector<uint32_t, 2> Weights;
+  if (!extractScenarioBranchWeights(CB, ScenarioName, Weights) ||
+      Weights.empty())
+    return false;
+
+  uint64_t TotalWeight = 0;
+  for (uint32_t W : Weights)
+    TotalWeight += W;
+
+  if (HotThreshold == 0) {
+    // Any non-zero weight is considered hot
+    return TotalWeight > 0;
+  }
+  return TotalWeight >= HotThreshold;
+}
+
+bool llvm::isHotInStartup(const CallBase &CB, uint64_t HotThreshold) {
+  return isHotInScenario(CB, "startup", HotThreshold);
+}
+
+bool llvm::isHotInSteady(const CallBase &CB, uint64_t HotThreshold) {
+  return isHotInScenario(CB, "steady", HotThreshold);
+}
+
+void llvm::copyScenarioProfileMD(const Instruction &Src, Instruction &Dst) {
+  MDNode *ProfScenario = Src.getMetadata(LLVMContext::MD_prof_scenario);
+  if (ProfScenario)
+    Dst.setMetadata(LLVMContext::MD_prof_scenario, ProfScenario);
+}

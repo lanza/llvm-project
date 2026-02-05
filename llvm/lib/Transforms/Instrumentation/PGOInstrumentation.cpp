@@ -63,6 +63,7 @@
 #include "llvm/Analysis/BranchProbabilityInfo.h"
 #include "llvm/Analysis/CFG.h"
 #include "llvm/Analysis/LoopInfo.h"
+#include "llvm/Analysis/MultiScenarioProfileInfo.h"
 #include "llvm/Analysis/OptimizationRemarkEmitter.h"
 #include "llvm/Analysis/ProfileSummaryInfo.h"
 #include "llvm/Analysis/TargetLibraryInfo.h"
@@ -96,6 +97,7 @@
 #include "llvm/IR/Value.h"
 #include "llvm/ProfileData/InstrProf.h"
 #include "llvm/ProfileData/InstrProfReader.h"
+#include "llvm/ProfileData/MultiScenarioInstrProfReader.h"
 #include "llvm/Support/BranchProbability.h"
 #include "llvm/Support/CRC.h"
 #include "llvm/Support/Casting.h"
@@ -170,6 +172,19 @@ static cl::opt<std::string> PGOTestProfileRemappingFile(
     cl::value_desc("filename"),
     cl::desc("Specify the path of profile remapping file. This is mainly for "
              "test purpose."));
+
+// Command line options for multi-scenario profile support.
+namespace llvm {
+cl::list<std::string> PGOScenarioProfiles(
+    "pgo-scenario-profiles", cl::CommaSeparated, cl::Hidden,
+    cl::value_desc("name:path,..."),
+    cl::desc("Scenario profiles as name:path pairs (e.g., "
+             "startup:startup.profdata,steady:steady.profdata)"));
+
+cl::opt<std::string> PGOPrimaryScenario(
+    "pgo-primary-scenario", cl::init(""), cl::Hidden, cl::value_desc("name"),
+    cl::desc("Name of primary scenario profile to apply to IR"));
+} // namespace llvm
 
 // Command line option to disable value profiling. The default is false:
 // i.e. value profiling is enabled by default. This is for debug purpose.
@@ -1165,12 +1180,14 @@ public:
              BranchProbabilityInfo *BPI, BlockFrequencyInfo *BFIin,
              LoopInfo *LI, ProfileSummaryInfo *PSI, bool IsCS,
              bool InstrumentFuncEntry, bool InstrumentLoopEntries,
-             bool HasSingleByteCoverage)
+             bool HasSingleByteCoverage,
+             MultiScenarioProfileInfo *MCScenarioInfo = nullptr)
       : F(Func), M(Modu), BFI(BFIin), PSI(PSI),
         FuncInfo(Func, TLI, ComdatMembers, false, BPI, BFIin, LI, IsCS,
                  InstrumentFuncEntry, InstrumentLoopEntries,
                  HasSingleByteCoverage),
-        FreqAttr(FFA_Normal), IsCS(IsCS), VPC(Func, TLI) {}
+        FreqAttr(FFA_Normal), IsCS(IsCS), VPC(Func, TLI),
+        MCScenarioInfo(MCScenarioInfo) {}
 
   void handleInstrProfError(Error Err, uint64_t MismatchedFuncSum);
 
@@ -1201,6 +1218,12 @@ public:
   // Annotate the irreducible loop header weights.
   void annotateIrrLoopHeaderWeights();
 
+  // Set scenario-specific function entry counts (!prof.scenario on function).
+  void setScenarioFunctionEntryCounts();
+
+  // Process all non-primary scenarios using counter propagation infrastructure.
+  void processAllScenarios();
+
   // The hotness of the function from the profile count.
   enum FuncFreqAttr { FFA_Normal, FFA_Cold, FFA_Hot };
 
@@ -1228,6 +1251,8 @@ public:
   void dumpInfo(StringRef Str = "") const { FuncInfo.dumpInfo(Str); }
 
   uint64_t getProgramMaxCount() const { return ProgramMaxCount; }
+
+  MultiScenarioProfileInfo *getMCScenarioInfo() const { return MCScenarioInfo; }
 
 private:
   Function &F;
@@ -1259,12 +1284,43 @@ private:
 
   ValueProfileCollector VPC;
 
+  // Multi-scenario profile information for writing !prof.scenario metadata.
+  MultiScenarioProfileInfo *MCScenarioInfo;
+
+  // Counter index for the entry BB (if instrumented), used for scenario entry
+  // counts.
+  std::optional<uint32_t> EntryBBCounterIndex;
+
+  // Mapping from counter index to BB, recorded during setInstrumentedCounts.
+  // Used for scenario processing to ensure consistent counter-to-BB mapping.
+  std::vector<BasicBlock *> CounterToBBMap;
+
   // Find the Instrumented BB and set the value. Return false on error.
   bool setInstrumentedCounts(const std::vector<uint64_t> &CountFromProfile);
 
   // Set the edge counter value for the unknown edge -- there should be only
   // one unknown edge.
   void setEdgeCount(DirectEdges &Edges, uint64_t Value);
+
+  // Reset counts to prepare for scenario re-propagation.
+  void resetCountsForReuse();
+
+  // Load counters from a scenario profile using saved CounterToBBMap.
+  bool
+  setScenarioInstrumentedCounts(const std::vector<uint64_t> &CountFromProfile);
+
+  // Simplified counter propagation for scenarios (no entry count or select
+  // annotation).
+  void populateCountersForScenario();
+
+  // Set !prof.scenario metadata from currently propagated counts.
+  void setScenarioBranchWeightsFromCounts(StringRef ScenarioName);
+
+  // Set !prof.scenario metadata for select instructions using propagated
+  // counts.
+  void
+  setScenarioSelectWeightsFromCounts(StringRef ScenarioName,
+                                     const std::vector<uint64_t> &ScenCounts);
 
   // Set the hot/cold inline hints based on the count values.
   // FIXME: This function should be removed once the functionality in
@@ -1305,6 +1361,9 @@ bool PGOUseFunc::setInstrumentedCounts(
   std::vector<BasicBlock *> InstrumentBBs;
   FuncInfo.getInstrumentBBs(InstrumentBBs);
 
+  // Save the counter-to-BB mapping for scenario processing
+  CounterToBBMap = InstrumentBBs;
+
   setupBBInfoEdges(FuncInfo);
 
   unsigned NumCounters =
@@ -1319,14 +1378,18 @@ bool PGOUseFunc::setInstrumentedCounts(
   // Set the profile count to the Instrumented BBs.
   uint32_t I = 0;
   for (BasicBlock *InstrBB : InstrumentBBs) {
-    uint64_t CountValue = CountFromProfile[I++];
+    uint64_t CountValue = CountFromProfile[I];
     PGOUseBBInfo &Info = getBBInfo(InstrBB);
     // If we reach here, we know that we have some nonzero count
     // values in this function. The entry count should not be 0.
     // Fix it if necessary.
-    if (InstrBB == FuncEntry && CountValue == 0)
-      CountValue = 1;
+    if (InstrBB == FuncEntry) {
+      EntryBBCounterIndex = I;
+      if (CountValue == 0)
+        CountValue = 1;
+    }
     Info.setBBInfoCount(CountValue);
+    ++I;
   }
   ProfileCountSize = CountFromProfile.size();
   CountPosition = I;
@@ -1381,6 +1444,328 @@ void PGOUseFunc::setEdgeCount(DirectEdges &Edges, uint64_t Value) {
     return;
   }
   llvm_unreachable("Cannot find the unknown count edge");
+}
+
+// Reset counts to prepare for scenario re-propagation.
+void PGOUseFunc::resetCountsForReuse() {
+  // Reset BB counts and unknown edge trackers
+  for (auto &BB : F) {
+    PGOUseBBInfo *Info = findBBInfo(&BB);
+    if (!Info)
+      continue;
+    Info->Count = std::nullopt;
+    Info->UnknownCountInEdge = Info->InEdges.size();
+    Info->UnknownCountOutEdge = Info->OutEdges.size();
+  }
+
+  // Reset edge counts
+  for (const auto &E : FuncInfo.MST.allEdges()) {
+    if (E->Removed)
+      continue;
+    E->Count = std::nullopt;
+  }
+
+  // Reset fake entry/exit BB info
+  getBBInfo(nullptr).UnknownCountOutEdge = 2;
+  getBBInfo(nullptr).UnknownCountInEdge = 2;
+  CountPosition = 0;
+}
+
+// Load counters from a scenario profile using saved CounterToBBMap.
+bool PGOUseFunc::setScenarioInstrumentedCounts(
+    const std::vector<uint64_t> &CountFromProfile) {
+  // Verify counter count matches
+  unsigned NumCounters =
+      CounterToBBMap.size() + FuncInfo.SIVisitor.getNumOfSelectInsts();
+  if (NumCounters != CountFromProfile.size())
+    return false;
+
+  auto *FuncEntry = &*F.begin();
+
+  // Set counts using saved CounterToBBMap
+  uint32_t I = 0;
+  for (BasicBlock *InstrBB : CounterToBBMap) {
+    uint64_t CountValue = CountFromProfile[I];
+    PGOUseBBInfo &Info = getBBInfo(InstrBB);
+    if (InstrBB == FuncEntry && CountValue == 0)
+      CountValue = 1;
+    Info.setBBInfoCount(CountValue);
+    ++I;
+  }
+  ProfileCountSize = CountFromProfile.size();
+  CountPosition = I;
+
+  // Set the edge count and update the count of unknown edges for BBs.
+  auto setEdgeCountLambda = [this](PGOUseEdge *E, uint64_t Value) -> void {
+    E->setEdgeCount(Value);
+    this->getBBInfo(E->SrcBB).UnknownCountOutEdge--;
+    this->getBBInfo(E->DestBB).UnknownCountInEdge--;
+  };
+
+  // Set the profile count the Instrumented edges.
+  for (const auto &E : FuncInfo.MST.allEdges()) {
+    if (E->Removed || E->InMST)
+      continue;
+    const BasicBlock *SrcBB = E->SrcBB;
+    PGOUseBBInfo &SrcInfo = getBBInfo(SrcBB);
+
+    // If only one out-edge, the edge profile count should be the same as BB
+    // profile count.
+    if (SrcInfo.Count && SrcInfo.OutEdges.size() == 1)
+      setEdgeCountLambda(E.get(), *SrcInfo.Count);
+    else {
+      const BasicBlock *DestBB = E->DestBB;
+      PGOUseBBInfo &DestInfo = getBBInfo(DestBB);
+      // If only one in-edge, the edge profile count should be the same as BB
+      // profile count.
+      if (DestInfo.Count && DestInfo.InEdges.size() == 1)
+        setEdgeCountLambda(E.get(), *DestInfo.Count);
+    }
+    if (E->Count)
+      continue;
+    // E's count should have been set from profile. If not, this means E skips
+    // the instrumentation. We set the count to 0.
+    setEdgeCountLambda(E.get(), 0);
+  }
+  return true;
+}
+
+// Simplified counter propagation for scenarios (no entry count or select
+// annotation).
+void PGOUseFunc::populateCountersForScenario() {
+  bool Changes = true;
+  while (Changes) {
+    Changes = false;
+
+    // For efficient traversal, start from the end as most instrumented edges
+    // are there.
+    for (auto &BB : reverse(F)) {
+      PGOUseBBInfo *UseBBInfo = findBBInfo(&BB);
+      if (!UseBBInfo)
+        continue;
+      if (!UseBBInfo->Count) {
+        // Derive BB count from edges
+        if (UseBBInfo->UnknownCountOutEdge == 0) {
+          UseBBInfo->Count = sumEdgeCount(UseBBInfo->OutEdges);
+          Changes = true;
+        } else if (UseBBInfo->UnknownCountInEdge == 0) {
+          UseBBInfo->Count = sumEdgeCount(UseBBInfo->InEdges);
+          Changes = true;
+        }
+      }
+      if (UseBBInfo->Count) {
+        // Propagate to unknown out-edges
+        if (UseBBInfo->UnknownCountOutEdge == 1) {
+          uint64_t OutSum = sumEdgeCount(UseBBInfo->OutEdges);
+          uint64_t Total =
+              (*UseBBInfo->Count > OutSum) ? (*UseBBInfo->Count - OutSum) : 0;
+          setEdgeCount(UseBBInfo->OutEdges, Total);
+          Changes = true;
+        }
+        // Propagate to unknown in-edges
+        if (UseBBInfo->UnknownCountInEdge == 1) {
+          uint64_t InSum = sumEdgeCount(UseBBInfo->InEdges);
+          uint64_t Total =
+              (*UseBBInfo->Count > InSum) ? (*UseBBInfo->Count - InSum) : 0;
+          setEdgeCount(UseBBInfo->InEdges, Total);
+          Changes = true;
+        }
+      }
+    }
+  }
+}
+
+// Set !prof.scenario metadata from currently propagated counts.
+void PGOUseFunc::setScenarioBranchWeightsFromCounts(StringRef ScenarioName) {
+  for (auto &BB : F) {
+    Instruction *TI = BB.getTerminator();
+    if (TI->getNumSuccessors() < 2)
+      continue;
+    if (!(isa<BranchInst>(TI) || isa<SwitchInst>(TI) ||
+          isa<IndirectBrInst>(TI) || isa<InvokeInst>(TI) ||
+          isa<CallBrInst>(TI)))
+      continue;
+
+    const PGOUseBBInfo &BBCountInfo = getBBInfo(&BB);
+    if (!BBCountInfo.Count)
+      continue;
+
+    unsigned SuccessorCount = TI->getNumSuccessors();
+    SmallVector<uint64_t, 2> EdgeCounts(SuccessorCount, 0);
+    uint64_t MaxCount = 0;
+
+    for (unsigned It = 0; It < BBCountInfo.OutEdges.size(); It++) {
+      const PGOUseEdge *E = BBCountInfo.OutEdges[It];
+      if (!E->DestBB)
+        continue;
+      unsigned SuccNum = GetSuccessorNumber(E->SrcBB, E->DestBB);
+      uint64_t EdgeCount = E->Count.value_or(0);
+      if (EdgeCount > MaxCount)
+        MaxCount = EdgeCount;
+      EdgeCounts[SuccNum] = EdgeCount;
+    }
+
+    // Only set scenario weights when we have actual data (MaxCount > 0).
+    // When all counts are zero, skip this scenario - we have no data for this
+    // branch in this scenario. This is consistent with single-profile behavior
+    // where zero-count branches don't get !prof metadata.
+    if (MaxCount > 0) {
+      auto ScaledWeights = downscaleWeights(EdgeCounts, MaxCount);
+      setScenarioBranchWeights(*TI, ScenarioName, ScaledWeights);
+    }
+  }
+}
+
+// Set !prof.scenario metadata for select instructions using propagated counts.
+void PGOUseFunc::setScenarioSelectWeightsFromCounts(
+    StringRef ScenarioName, const std::vector<uint64_t> &ScenCounts) {
+  // Iterate over select instructions using the same visitor pattern
+  unsigned SelectIdx =
+      CounterToBBMap.size(); // Select counters start after BB counters
+
+  for (auto &BB : F) {
+    for (auto &I : BB) {
+      SelectInst *SI = dyn_cast<SelectInst>(&I);
+      if (!SI)
+        continue;
+
+      // Skip if this select wasn't instrumented
+      if (SelectIdx >= ScenCounts.size())
+        continue;
+
+      // Get the true count from the scenario profile
+      uint64_t TrueCount = ScenCounts[SelectIdx];
+      ++SelectIdx;
+
+      // Get the BB count from the propagated scenario counts
+      PGOUseBBInfo *BI = findBBInfo(&BB);
+      uint64_t TotalCount = 0;
+      if (BI && BI->Count)
+        TotalCount = *BI->Count;
+
+      // If true count exceeds total, adjust total
+      if (TotalCount < TrueCount)
+        TotalCount = TrueCount;
+
+      // False count = total - true
+      uint64_t FalseCount =
+          (TotalCount > TrueCount) ? (TotalCount - TrueCount) : 0;
+      uint64_t MaxCount = std::max(TrueCount, FalseCount);
+
+      // Only set scenario weights when we have actual data (MaxCount > 0).
+      // When all counts are zero, skip this scenario - we have no data for this
+      // select in this scenario. This is consistent with single-profile
+      // behavior where zero-count selects don't get !prof metadata.
+      if (MaxCount > 0) {
+        SmallVector<uint64_t, 2> EdgeCounts = {TrueCount, FalseCount};
+        auto ScaledWeights = downscaleWeights(EdgeCounts, MaxCount);
+        setScenarioBranchWeights(*SI, ScenarioName, ScaledWeights);
+      }
+    }
+  }
+}
+
+// Process all non-primary scenarios using counter propagation infrastructure.
+void PGOUseFunc::processAllScenarios() {
+  if (!MCScenarioInfo || !MCScenarioInfo->hasMultipleScenarios())
+    return;
+
+  SmallVector<StringRef> ScenarioNames = MCScenarioInfo->getScenarioNames();
+  auto *Reader = MCScenarioInfo->getReader();
+  if (!Reader)
+    return;
+
+  std::string FuncName = getPGOFuncName(F);
+  uint64_t FuncHash = getFuncHash();
+
+  // Save original BB counts - we'll restore them after processing all scenarios
+  // so that fixFuncEntryCount() sees the primary profile's counts.
+  DenseMap<const BasicBlock *, std::optional<uint64_t>> SavedBBCounts;
+  for (auto &BB : F) {
+    PGOUseBBInfo *Info = findBBInfo(&BB);
+    if (Info)
+      SavedBBCounts[&BB] = Info->Count;
+  }
+
+  // Save original edge counts
+  DenseMap<const PGOUseEdge *, std::optional<uint64_t>> SavedEdgeCounts;
+  for (const auto &E : FuncInfo.MST.allEdges()) {
+    if (!E->Removed)
+      SavedEdgeCounts[E.get()] = E->Count;
+  }
+
+  for (StringRef ScenName : ScenarioNames) {
+    const ProfileScenarioInfo *ScenInfo =
+        MCScenarioInfo->getScenarioInfo(ScenName);
+    if (!ScenInfo)
+      continue;
+
+    auto *ScenReader = Reader->getReader(ScenName);
+    if (!ScenReader)
+      continue;
+
+    auto RecordOrErr = ScenReader->getInstrProfRecord(FuncName, FuncHash);
+    if (!RecordOrErr) {
+      LLVM_DEBUG(dbgs() << "  Scenario " << ScenName << " failed: "
+                        << toString(RecordOrErr.takeError()) << "\n");
+      continue;
+    }
+
+    InstrProfRecord &ScenRecord = *RecordOrErr;
+    if (ScenRecord.Counts.empty())
+      continue;
+
+    // Skip scenarios where all profile counts are zero. This indicates the
+    // function was never executed in this scenario, so we have no meaningful
+    // profile data. Including such scenarios would create fake branch weights.
+    bool AllZero =
+        llvm::all_of(ScenRecord.Counts, [](uint64_t C) { return C == 0; });
+    if (AllZero)
+      continue;
+
+    resetCountsForReuse();
+    if (!setScenarioInstrumentedCounts(ScenRecord.Counts))
+      continue;
+    populateCountersForScenario();
+    setScenarioBranchWeightsFromCounts(ScenName);
+    setScenarioSelectWeightsFromCounts(ScenName, ScenRecord.Counts);
+  }
+
+  // Restore original BB counts from the primary profile
+  for (auto &BB : F) {
+    PGOUseBBInfo *Info = findBBInfo(&BB);
+    if (Info) {
+      auto It = SavedBBCounts.find(&BB);
+      if (It != SavedBBCounts.end())
+        Info->Count = It->second;
+    }
+  }
+
+  // Restore original edge counts
+  for (const auto &E : FuncInfo.MST.allEdges()) {
+    if (!E->Removed) {
+      auto It = SavedEdgeCounts.find(E.get());
+      if (It != SavedEdgeCounts.end())
+        E->Count = It->second;
+    }
+  }
+
+  // Restore unknown edge counters for BBs
+  for (auto &BB : F) {
+    PGOUseBBInfo *Info = findBBInfo(&BB);
+    if (Info) {
+      Info->UnknownCountInEdge = 0;
+      Info->UnknownCountOutEdge = 0;
+      for (auto *Edge : Info->InEdges) {
+        if (!Edge->Count)
+          Info->UnknownCountInEdge++;
+      }
+      for (auto *Edge : Info->OutEdges) {
+        if (!Edge->Count)
+          Info->UnknownCountOutEdge++;
+      }
+    }
+  }
 }
 
 // Emit function metadata indicating PGO profile mismatch.
@@ -1688,6 +2073,8 @@ void PGOUseFunc::setBranchWeights() {
   // Generate MD_prof metadata for every branch instruction.
   LLVM_DEBUG(dbgs() << "\nSetting branch weights for func " << F.getName()
                     << " IsCS=" << IsCS << "\n");
+
+  // First pass: Set !prof metadata for branches with primary profile counts.
   for (auto &BB : F) {
     Instruction *TI = BB.getTerminator();
     if (TI->getNumSuccessors() < 2)
@@ -1764,6 +2151,109 @@ void PGOUseFunc::annotateIrrLoopHeaderWeights() {
   }
 }
 
+void PGOUseFunc::setScenarioFunctionEntryCounts() {
+  // Set !prof.scenario metadata for function entry counts from ALL scenarios.
+  if (!MCScenarioInfo || !MCScenarioInfo->hasMultipleScenarios())
+    return;
+
+  LLVM_DEBUG(dbgs() << "Setting scenario function entry counts for "
+                    << F.getName() << "\n");
+
+  SmallVector<StringRef> ScenarioNames = MCScenarioInfo->getScenarioNames();
+
+  for (StringRef ScenName : ScenarioNames) {
+    const ProfileScenarioInfo *ScenInfo =
+        MCScenarioInfo->getScenarioInfo(ScenName);
+    if (!ScenInfo)
+      continue;
+
+    // Get the reader for this scenario
+    auto *Reader = MCScenarioInfo->getReader();
+    if (!Reader)
+      continue;
+    auto *ScenReader = Reader->getReader(ScenName);
+    if (!ScenReader)
+      continue;
+
+    // Get the profile record using the function hash
+    std::string FuncName = getPGOFuncName(F);
+    uint64_t FuncHash = getFuncHash();
+    auto RecordOrErr = ScenReader->getInstrProfRecord(FuncName, FuncHash);
+    if (!RecordOrErr) {
+      LLVM_DEBUG(dbgs() << "  Scenario " << ScenName << " failed: "
+                        << toString(RecordOrErr.takeError()) << "\n");
+      continue;
+    }
+
+    InstrProfRecord &ScenRecord = *RecordOrErr;
+    if (ScenRecord.Counts.empty())
+      continue;
+
+    // Skip scenarios where all profile counts are zero. This indicates the
+    // function was never executed in this scenario, so we have no meaningful
+    // profile data. Including such scenarios would be misleading.
+    bool AllZero =
+        llvm::all_of(ScenRecord.Counts, [](uint64_t C) { return C == 0; });
+    if (AllZero)
+      continue;
+
+    // Get the entry count for this scenario.
+    // If the entry BB was instrumented, use the scenario's counter directly.
+    // If not, try to compute from successors, then fall back to primary's
+    // count.
+    auto &EntryBBInfo = getBBInfo(&*F.begin());
+    uint64_t PrimaryEntryCount = EntryBBInfo.Count.value_or(0);
+    uint64_t ScenEntryCount;
+
+    if (EntryBBCounterIndex &&
+        *EntryBBCounterIndex < ScenRecord.Counts.size()) {
+      // Entry BB is instrumented - use the scenario's counter value directly.
+      // Allow 0 to represent functions never called in this scenario.
+      ScenEntryCount = ScenRecord.Counts[*EntryBBCounterIndex];
+    } else {
+      // Entry BB is NOT instrumented - try to compute from successors.
+      // Build a map from BB to scenario counter value.
+      DenseMap<const BasicBlock *, uint64_t> ScenBBCounts;
+      for (unsigned I = 0;
+           I < CounterToBBMap.size() && I < ScenRecord.Counts.size(); ++I) {
+        ScenBBCounts[CounterToBBMap[I]] = ScenRecord.Counts[I];
+      }
+
+      // Compute entry count by summing scenario counts of entry's successors
+      // that have a single predecessor (the edge from entry is the only
+      // in-edge).
+      BasicBlock *EntryBB = &*F.begin();
+      Instruction *TI = EntryBB->getTerminator();
+      ScenEntryCount = 0;
+      bool FoundInstrumentedSucc = false;
+      for (unsigned I = 0; I < TI->getNumSuccessors(); ++I) {
+        BasicBlock *SuccBB = TI->getSuccessor(I);
+        if (pred_size(SuccBB) == 1) {
+          auto It = ScenBBCounts.find(SuccBB);
+          if (It != ScenBBCounts.end()) {
+            FoundInstrumentedSucc = true;
+            ScenEntryCount += It->second;
+          }
+        }
+      }
+
+      // Only fall back to primary if we truly couldn't find any instrumented
+      // successors. If we found them but they're all 0, that means the function
+      // was never called in this scenario.
+      if (!FoundInstrumentedSucc && ScenEntryCount == 0)
+        ScenEntryCount = PrimaryEntryCount;
+    }
+
+    // Note: Unlike primary profile handling, we allow 0 entry count for
+    // scenarios to indicate functions that were never called in that scenario.
+
+    LLVM_DEBUG(dbgs() << "  Setting " << ScenName
+                      << " entry count: " << ScenEntryCount << "\n");
+
+    setScenarioFunctionEntryCount(F, ScenName, ScenEntryCount);
+  }
+}
+
 void SelectInstVisitor::instrumentOneSelectInst(SelectInst &SI) {
   Module *M = F.getParent();
   IRBuilder<> Builder(&SI);
@@ -1783,6 +2273,7 @@ void SelectInstVisitor::annotateOneSelectInst(SelectInst &SI) {
   std::vector<uint64_t> &CountFromProfile = UseFunc->getProfileRecord().Counts;
   assert(*CurCtrIdx < CountFromProfile.size() &&
          "Out of bound access of counters");
+
   uint64_t SCounts[2];
   SCounts[0] = CountFromProfile[*CurCtrIdx]; // True count
   ++(*CurCtrIdx);
@@ -1800,6 +2291,10 @@ void SelectInstVisitor::annotateOneSelectInst(SelectInst &SI) {
   uint64_t MaxCount = std::max(SCounts[0], SCounts[1]);
   if (MaxCount)
     setProfMetadata(&SI, SCounts, MaxCount);
+
+  // Note: Scenario metadata for select instructions is handled in
+  // PGOUseFunc::processAllScenarios() using proper MST-based counter
+  // propagation.
 }
 
 void SelectInstVisitor::visitSelectInst(SelectInst &SI) {
@@ -2156,7 +2651,7 @@ static bool annotateAllFunctions(
     function_ref<BranchProbabilityInfo *(Function &)> LookupBPI,
     function_ref<BlockFrequencyInfo *(Function &)> LookupBFI,
     function_ref<LoopInfo *(Function &)> LookupLI, ProfileSummaryInfo *PSI,
-    bool IsCS) {
+    bool IsCS, MultiScenarioProfileInfo *MCScenarioInfo = nullptr) {
   LLVM_DEBUG(dbgs() << "Read in profile counters: ");
   auto &Ctx = M.getContext();
   // Read the counter array from file.
@@ -2241,7 +2736,7 @@ static bool annotateAllFunctions(
     }
     PGOUseFunc Func(F, &M, TLI, ComdatMembers, BPI, BFI, LI, PSI, IsCS,
                     InstrumentFuncEntry, InstrumentLoopEntries,
-                    HasSingleByteCoverage);
+                    HasSingleByteCoverage, MCScenarioInfo);
     if (!Func.getRecord(PGOReader.get()))
       continue;
     if (HasSingleByteCoverage) {
@@ -2260,6 +2755,10 @@ static bool annotateAllFunctions(
       F.setEntryCount(ProfileCount(0, Function::PCT_Real));
       if (Func.getProgramMaxCount() != 0)
         ColdFunctions.push_back(&F);
+      // For multi-scenario profiles, still process scenarios even if primary
+      // profile shows all zeros - the function might be hot in other scenarios.
+      Func.setScenarioFunctionEntryCounts();
+      Func.processAllScenarios();
       continue;
     }
     if (PseudoKind != InstrProfRecord::NotPseudo) {
@@ -2275,6 +2774,8 @@ static bool annotateAllFunctions(
     Func.setBranchWeights();
     Func.annotateValueSites();
     Func.annotateIrrLoopHeaderWeights();
+    Func.setScenarioFunctionEntryCounts();
+    Func.processAllScenarios();
     PGOUseFunc::FuncFreqAttr FreqAttr = Func.getFuncFreqAttr();
     if (FreqAttr == PGOUseFunc::FFA_Cold)
       ColdFunctions.push_back(&F);
@@ -2367,6 +2868,68 @@ PGOInstrumentationUse::PGOInstrumentationUse(
     ProfileRemappingFileName = PGOTestProfileRemappingFile;
   if (!FS)
     FS = vfs::getRealFileSystem();
+
+  // Check for command-line specified scenario profiles (for testing).
+  if (!PGOScenarioProfiles.empty()) {
+    UseMultiScenario = true;
+    for (const auto &Entry : PGOScenarioProfiles) {
+      size_t ColonPos = Entry.find(':');
+      if (ColonPos == std::string::npos) {
+        // No colon found, use the path as both name and path.
+        ProfileScenarioInfo Info;
+        Info.Name = Entry;
+        Info.FilePath = Entry;
+        Info.IsPrimary =
+            (PGOPrimaryScenario.empty() && ScenarioProfiles.empty()) ||
+            Entry == PGOPrimaryScenario;
+        ScenarioProfiles.push_back(std::move(Info));
+      } else {
+        ProfileScenarioInfo Info;
+        Info.Name = Entry.substr(0, ColonPos);
+        Info.FilePath = Entry.substr(ColonPos + 1);
+        Info.IsPrimary =
+            Info.Name == PGOPrimaryScenario ||
+            (PGOPrimaryScenario.empty() && ScenarioProfiles.empty());
+        ScenarioProfiles.push_back(std::move(Info));
+      }
+    }
+    // Set ProfileFileName from the primary scenario for backward compatibility.
+    for (const auto &Ctx : ScenarioProfiles) {
+      if (Ctx.IsPrimary) {
+        ProfileFileName = Ctx.FilePath;
+        break;
+      }
+    }
+    // If no primary was designated, use the first scenario.
+    if (ProfileFileName.empty() && !ScenarioProfiles.empty()) {
+      ProfileFileName = ScenarioProfiles.front().FilePath;
+    }
+  }
+}
+
+PGOInstrumentationUse::PGOInstrumentationUse(
+    ArrayRef<ProfileScenarioInfo> Scenarios, std::string RemappingFilename,
+    bool IsCS, IntrusiveRefCntPtr<vfs::FileSystem> VFS)
+    : ProfileRemappingFileName(std::move(RemappingFilename)), IsCS(IsCS),
+      FS(std::move(VFS)), ScenarioProfiles(Scenarios.begin(), Scenarios.end()),
+      UseMultiScenario(true) {
+  if (!PGOTestProfileRemappingFile.empty())
+    ProfileRemappingFileName = PGOTestProfileRemappingFile;
+  if (!FS)
+    FS = vfs::getRealFileSystem();
+
+  // Find the primary scenario and use it as the ProfileFileName for
+  // backward compatibility.
+  for (const auto &Scen : ScenarioProfiles) {
+    if (Scen.IsPrimary) {
+      ProfileFileName = Scen.FilePath;
+      break;
+    }
+  }
+  // If no primary was designated, use the first scenario.
+  if (ProfileFileName.empty() && !ScenarioProfiles.empty()) {
+    ProfileFileName = ScenarioProfiles.front().FilePath;
+  }
 }
 
 PreservedAnalyses PGOInstrumentationUse::run(Module &M,
@@ -2386,10 +2949,30 @@ PreservedAnalyses PGOInstrumentationUse::run(Module &M,
     return &FAM.getResult<LoopAnalysis>(F);
   };
 
+  // If we have multi-scenario profiles, load them into the analysis.
+  // This makes them available to other passes via MultiScenarioProfileAnalysis.
+  MultiScenarioProfileInfo *MCScenarioInfo = nullptr;
+  std::unique_ptr<MultiScenarioProfileInfo> MCScenarioInfoOwner;
+  if (UseMultiScenario && !ScenarioProfiles.empty()) {
+    LLVM_DEBUG(dbgs() << "PGOInstrumentationUse: Loading "
+                      << ScenarioProfiles.size() << " scenario profiles\n");
+    // Create the MultiScenarioInstrProfReader directly
+    auto ReaderOrErr = MultiScenarioInstrProfReader::create(
+        ScenarioProfiles, *FS, ProfileRemappingFileName);
+    if (Error E = ReaderOrErr.takeError()) {
+      M.getContext().diagnose(DiagnosticInfoPGOProfile(
+          "<multi-scenario>", toString(std::move(E)).c_str()));
+    } else {
+      MCScenarioInfoOwner =
+          std::make_unique<MultiScenarioProfileInfo>(std::move(*ReaderOrErr));
+      MCScenarioInfo = MCScenarioInfoOwner.get();
+    }
+  }
+
   auto *PSI = &MAM.getResult<ProfileSummaryAnalysis>(M);
   if (!annotateAllFunctions(M, ProfileFileName, ProfileRemappingFileName, *FS,
                             LookupTLI, LookupBPI, LookupBFI, LookupLI, PSI,
-                            IsCS))
+                            IsCS, MCScenarioInfo))
     return PreservedAnalyses::all();
 
   return PreservedAnalyses::none();

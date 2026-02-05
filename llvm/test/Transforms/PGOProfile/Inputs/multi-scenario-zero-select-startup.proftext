@@ -1,0 +1,12 @@
+# IR level Instrumentation Flag
+:ir
+:entry_first
+test_select
+# Func Hash:
+431494653771059100
+# Num Counters:
+3
+# Counter Values:
+800
+5
+300

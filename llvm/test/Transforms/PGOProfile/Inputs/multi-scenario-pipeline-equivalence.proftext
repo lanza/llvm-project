@@ -1,0 +1,106 @@
+# IR level Instrumentation Flag
+# Profile for multi-scenario pipeline equivalence test
+#
+# This profile is used to verify that multi-scenario PGO with a single primary
+# scenario produces identical optimization results to single-profile PGO.
+#
+# Function entry counts and branch weights are chosen to:
+# - Trigger hot/cold function classification
+# - Produce clear branch probability differences
+# - Test switch statement probability handling
+:ir
+
+# very_hot_function: Entry count 100000 (very hot to trigger inlinehint)
+very_hot_function
+# Func Hash:
+742261418966908927
+# Num Counters:
+1
+# Counter Values:
+100000
+
+# cold_function: Entry count 5 (very cold to trigger cold attribute)
+cold_function
+# Func Hash:
+742261418966908927
+# Num Counters:
+1
+# Counter Values:
+5
+
+# hot_cold_branch: Entry count 10000
+# Counter 0 = hot.path = 9500
+# Counter 1 = cold.path = 500
+# Branch weights: 9500 (true/hot) / 500 (false/cold) = 95%/5% split
+hot_cold_branch
+# Func Hash:
+146835647075900052
+# Num Counters:
+2
+# Counter Values:
+9500
+500
+
+# hot_helper: Entry count 50000 (hot helper function)
+hot_helper
+# Func Hash:
+742261418966908927
+# Num Counters:
+1
+# Counter Values:
+50000
+
+# caller_of_helper: Entry count 25000
+caller_of_helper
+# Func Hash:
+742261418966908927
+# Num Counters:
+1
+# Counter Values:
+25000
+
+# nested_branches: Entry count 5000
+# Counter layout from instrumentation:
+# Counter 0 = inner.true = 3000
+# Counter 1 = outer.false = 1000
+# Counter 2 = inner.false = 1000
+# This gives:
+# - outer.true = inner.true + inner.false = 4000
+# - outer branch: 4000 (true) / 1000 (false) = 80%/20%
+# - inner branch: 3000 (true) / 1000 (false) = 75%/25%
+nested_branches
+# Func Hash:
+1124680650125156080
+# Num Counters:
+3
+# Counter Values:
+3000
+1000
+1000
+
+# switch_function: Entry count 2000
+# Counter layout from instrumentation:
+# Counter 0 = sw.case2 = 600
+# Counter 1 = sw.case3 = 400
+# Counter 2 = sw.case1 = 800
+# Counter 3 = sw.default = 200
+# Switch weights: default=200, case1=800, case2=600, case3=400
+switch_function
+# Func Hash:
+536873293052540031
+# Num Counters:
+4
+# Counter Values:
+600
+400
+800
+200
+
+# main: Entry count 1 (single entry point)
+main
+# Func Hash:
+742261418966908927
+# Num Counters:
+1
+# Counter Values:
+1

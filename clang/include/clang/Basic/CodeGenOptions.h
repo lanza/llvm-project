@@ -345,6 +345,13 @@ public:
   /// by -fprofile-sample-use or -fprofile-instr-use.
   std::string ProfileRemappingFile;
 
+  /// Multi-scenario IRPGO profile specifications.
+  /// Format: "startup:startup.profdata,steady:steady.profdata"
+  std::string PGOScenarioProfiles;
+
+  /// Primary scenario for multi-scenario IRPGO optimization.
+  std::string PGOPrimaryScenario;
+
   /// Name of the function summary index file to use for ThinLTO function
   /// importing.
   std::string ThinLTOIndexFile;

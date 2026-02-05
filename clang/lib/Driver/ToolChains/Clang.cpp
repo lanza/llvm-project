@@ -531,6 +531,16 @@ static void addPGOAndCoverageFlags(const ToolChain &TC, Compilation &C,
     }
   }
 
+  // Handle multi-scenario IRPGO options.
+  if (Arg *A = Args.getLastArg(options::OPT_fpgo_scenario_profiles_EQ)) {
+    CmdArgs.push_back(
+        Args.MakeArgString("-fpgo-scenario-profiles=" + Twine(A->getValue())));
+  }
+  if (Arg *A = Args.getLastArg(options::OPT_fpgo_primary_scenario_EQ)) {
+    CmdArgs.push_back(
+        Args.MakeArgString("-fpgo-primary-scenario=" + Twine(A->getValue())));
+  }
+
   bool EmitCovNotes = Args.hasFlag(options::OPT_ftest_coverage,
                                    options::OPT_fno_test_coverage, false) ||
                       Args.hasArg(options::OPT_coverage);

@@ -252,6 +252,24 @@ public:
 
   /// Return metadata containing an irreducible loop header weight.
   LLVM_ABI MDNode *createIrrLoopHeaderWeight(uint64_t Weight);
+
+  //===------------------------------------------------------------------===//
+  // Scenario profile metadata (prof.scenario).
+  //===------------------------------------------------------------------===//
+
+  /// Return metadata containing branch weights for a named scenario.
+  /// The returned node can be used as a value in createMultiScenarioProfile.
+  /// @param ScenarioName the name of the scenario (e.g., "startup")
+  /// @param Weights the branch weights for this scenario
+  LLVM_ABI MDNode *createScenarioBranchWeights(StringRef ScenarioName,
+                                               ArrayRef<uint32_t> Weights);
+
+  /// Return metadata containing multiple scenario profiles.
+  /// Each pair is (scenario_name, branch_weights_node).
+  /// The branch_weights_node should be created with createBranchWeights().
+  /// @param Scenarios array of (scenario_name, branch_weights) pairs
+  LLVM_ABI MDNode *createMultiScenarioProfile(
+      ArrayRef<std::pair<StringRef, MDNode *>> Scenarios);
 };
 
 } // end namespace llvm

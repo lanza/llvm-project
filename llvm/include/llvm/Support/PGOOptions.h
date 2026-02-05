@@ -17,7 +17,19 @@
 #include "llvm/Support/Compiler.h"
 #include "llvm/Support/Error.h"
 
+#include <string>
+#include <vector>
+
 namespace llvm {
+
+/// Information about a single profile scenario (e.g., startup, steady-state).
+struct ProfileScenarioInfo {
+  std::string Name;       /// Scenario name (e.g., "startup", "steady-state")
+  std::string FilePath;   /// Path to the profile data file
+  double Weight = 1.0;    /// Weight for future aggregation
+  bool IsPrimary = false; /// If true, this profile is applied to IR as before
+};
+
 /// A struct capturing PGO tunables.
 struct PGOOptions {
   enum PGOAction { NoAction, IRInstr, IRUse, SampleUse };
@@ -45,6 +57,10 @@ struct PGOOptions {
   bool DebugInfoForProfiling;
   bool PseudoProbeForProfiling;
   bool AtomicCounterUpdate;
+
+  /// Multi-scenario profile support: multiple named profiles representing
+  /// different execution scenarios (e.g., startup vs steady-state).
+  std::vector<ProfileScenarioInfo> ScenarioProfiles;
 };
 } // namespace llvm
 

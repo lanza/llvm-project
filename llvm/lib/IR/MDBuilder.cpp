@@ -369,3 +369,23 @@ MDBuilder::createLLVMStats(ArrayRef<std::pair<StringRef, uint64_t>> LLVMStats) {
   }
   return MDNode::get(Context, Ops);
 }
+
+MDNode *MDBuilder::createScenarioBranchWeights(StringRef ScenarioName,
+                                               ArrayRef<uint32_t> Weights) {
+  // Format: !{!"scenario_name", !{!"branch_weights", i32, i32, ...}}
+  // We return the pair as an MDNode with two operands
+  MDNode *WeightsMD = createBranchWeights(Weights, /*IsExpected=*/false);
+  return MDNode::get(Context, {createString(ScenarioName), WeightsMD});
+}
+
+MDNode *MDBuilder::createMultiScenarioProfile(
+    ArrayRef<std::pair<StringRef, MDNode *>> Scenarios) {
+  // Format: !{!"scen1", !weights1, !"scen2", !weights2, ...}
+  SmallVector<Metadata *, 8> Ops;
+  Ops.reserve(Scenarios.size() * 2);
+  for (const auto &Scen : Scenarios) {
+    Ops.push_back(createString(Scen.first));
+    Ops.push_back(Scen.second);
+  }
+  return MDNode::get(Context, Ops);
+}

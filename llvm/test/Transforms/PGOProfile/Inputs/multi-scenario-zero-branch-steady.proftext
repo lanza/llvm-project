@@ -1,0 +1,14 @@
+# IR level Instrumentation Flag
+# This profile represents the steady-state scenario where this function is NEVER called.
+# All counts are zero - this is a startup-only function that doesn't run in steady state.
+:ir
+startup_only_func
+# Function hash (matches instrumented IR)
+784007059655560962
+# Number of counters
+2
+# Counter values:
+# Entry count: 0 (function never called during steady state)
+0
+# Then-branch count: 0 (branch never executed)
+0
