@@ -38,6 +38,7 @@ class GreedyRewriteConfig;
 #define GEN_PASS_DECL_COMPOSITEFIXEDPOINTPASS
 #define GEN_PASS_DECL_CONTROLFLOWSINK
 #define GEN_PASS_DECL_GENERATERUNTIMEVERIFICATION
+#define GEN_PASS_DECL_JUMPTHREADING
 #define GEN_PASS_DECL_LOOPINVARIANTCODEMOTION
 #define GEN_PASS_DECL_INLINER
 #define GEN_PASS_DECL_MEM2REG
@@ -54,6 +55,9 @@ class GreedyRewriteConfig;
 
 /// Creates an instance of the Aggressive Dead Code Elimination pass.
 std::unique_ptr<Pass> createADCEPass();
+
+/// Creates an instance of the Jump Threading pass.
+std::unique_ptr<Pass> createJumpThreadingPass();
 
 /// Creates an instance of the Canonicalizer pass, configured with default
 /// settings (which can be overridden by pass options on the command line).

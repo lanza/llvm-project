@@ -56,6 +56,37 @@ def ADCE : Pass<"adce"> {
   let dependentDialects = ["cf::ControlFlowDialect"];
 }
 
+def JumpThreading : Pass<"jump-threading"> {
+  let summary = "Thread branches through blocks with known conditions";
+  let description = [{
+    Redirects conditional branches when a predecessor provides enough
+    information to determine the branch outcome. This eliminates redundant
+    conditional tests by threading predecessors directly to the known
+    successor, cloning the intermediate block if necessary.
+
+    The pass handles:
+    - Constant block arguments that directly control branches
+    - Constant block arguments that feed comparisons controlling branches
+    - Boolean AND/OR of known and unknown conditions
+    - Implied conditions from dominating branches
+    - Switch operations with constant selector values
+
+    This pass operates on SSACFG regions with BranchOpInterface terminators.
+  }];
+  let options = [
+    Option<"bbDuplicateThreshold", "bb-duplicate-threshold", "unsigned",
+           /*default=*/"6",
+           "Maximum number of operations in a block to allow duplication">
+  ];
+  let statistics = [
+    Statistic<"numThreads", "num-threads",
+              "Number of jumps threaded">,
+    Statistic<"numFolds", "num-folds",
+              "Number of terminators folded to unconditional">
+  ];
+  let dependentDialects = ["cf::ControlFlowDialect"];
+}
+
 def Canonicalizer : Pass<"canonicalize"> {
   let summary = "Canonicalize operations";
   let description = [{

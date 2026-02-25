@@ -150,21 +150,24 @@ class LLVM_UnaryFloatArithmeticOp<Type type, string mnemonic,
 
 // Integer binary operations.
 def LLVM_AddOp : LLVM_IntArithmeticOpWithOverflowFlag<"add", "Add",
-    [Commutative, Pure]>;
+    [Commutative, Associative, Pure]>;
 def LLVM_SubOp : LLVM_IntArithmeticOpWithOverflowFlag<"sub", "Sub", [Pure]>;
 def LLVM_MulOp : LLVM_IntArithmeticOpWithOverflowFlag<"mul", "Mul",
-    [Commutative, Pure]>;
+    [Commutative, Associative, Pure]>;
 def LLVM_UDivOp : LLVM_IntArithmeticOpWithExactFlag<"udiv", "UDiv",
     [DeclareOpInterfaceMethods<ConditionallySpeculatable>]>;
 def LLVM_SDivOp : LLVM_IntArithmeticOpWithExactFlag<"sdiv", "SDiv",
     [DeclareOpInterfaceMethods<ConditionallySpeculatable>]>;
 def LLVM_URemOp : LLVM_IntArithmeticOp<"urem", "URem", [Pure]>;
 def LLVM_SRemOp : LLVM_IntArithmeticOp<"srem", "SRem", [Pure]>;
-def LLVM_AndOp : LLVM_IntArithmeticOp<"and", "And", [Pure]>;
-def LLVM_OrOp : LLVM_IntArithmeticOpWithDisjointFlag<"or", "Or", [Pure]> {
+def LLVM_AndOp : LLVM_IntArithmeticOp<"and", "And",
+    [Commutative, Associative, Pure]>;
+def LLVM_OrOp : LLVM_IntArithmeticOpWithDisjointFlag<"or", "Or",
+    [Commutative, Associative, Pure]> {
   let hasFolder = 1;
 }
-def LLVM_XOrOp : LLVM_IntArithmeticOp<"xor", "Xor", [Pure]>;
+def LLVM_XOrOp : LLVM_IntArithmeticOp<"xor", "Xor",
+    [Commutative, Associative, Pure]>;
 def LLVM_ShlOp : LLVM_IntArithmeticOpWithOverflowFlag<"shl", "Shl", [Pure]> {
   let hasFolder = 1;
 }
@@ -1061,7 +1064,8 @@ def LLVM_BrOp : LLVM_TerminatorOp<"br",
 def LLVM_CondBrOp
     : LLVM_TerminatorOp<
           "cond_br", [AttrSizedOperandSegments,
-                      DeclareOpInterfaceMethods<BranchOpInterface>,
+                      DeclareOpInterfaceMethods<BranchOpInterface,
+                                                ["getSuccessorForOperands"]>,
                       DeclareOpInterfaceMethods<WeightedBranchOpInterface>,
                       Pure]> {
   let arguments = (ins I1:$condition,
@@ -1151,7 +1155,8 @@ def LLVM_UnreachableOp : LLVM_TerminatorOp<"unreachable"> {
 def LLVM_SwitchOp
     : LLVM_TerminatorOp<
           "switch", [AttrSizedOperandSegments,
-                     DeclareOpInterfaceMethods<BranchOpInterface>,
+                     DeclareOpInterfaceMethods<BranchOpInterface,
+                                               ["getSuccessorForOperands"]>,
                      DeclareOpInterfaceMethods<WeightedBranchOpInterface>,
                      Pure]> {
   let arguments = (ins

@@ -9,6 +9,7 @@ add_mlir_library(MLIRTransforms
   GenerateRuntimeVerification.cpp
   BubbleDownMemorySpaceCasts.cpp
   InlinerPass.cpp
+  JumpThreading.cpp
   LocationSnapshot.cpp
   LoopInvariantCodeMotion.cpp
   Mem2Reg.cpp
@@ -32,6 +33,7 @@ add_mlir_library(MLIRTransforms
 
   LINK_LIBS PUBLIC
   MLIRAnalysis
+  MLIRArithDialect
   MLIRControlFlowDialect
   MLIRFunctionInterfaces
   MLIRLoopLikeInterface
