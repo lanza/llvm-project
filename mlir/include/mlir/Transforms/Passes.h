@@ -31,6 +31,7 @@ class GreedyRewriteConfig;
 // Passes
 //===----------------------------------------------------------------------===//
 
+#define GEN_PASS_DECL_ADCE
 #define GEN_PASS_DECL_BUBBLEDOWNMEMORYSPACECASTS
 #define GEN_PASS_DECL_CSE
 #define GEN_PASS_DECL_CANONICALIZER
@@ -50,6 +51,9 @@ class GreedyRewriteConfig;
 #define GEN_PASS_DECL_SYMBOLPRIVATIZE
 #define GEN_PASS_DECL_TOPOLOGICALSORT
 #include "mlir/Transforms/Passes.h.inc"
+
+/// Creates an instance of the Aggressive Dead Code Elimination pass.
+std::unique_ptr<Pass> createADCEPass();
 
 /// Creates an instance of the Canonicalizer pass, configured with default
 /// settings (which can be overridden by pass options on the command line).

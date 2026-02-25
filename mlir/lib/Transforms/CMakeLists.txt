@@ -1,6 +1,7 @@
 add_subdirectory(Utils)
 
 add_mlir_library(MLIRTransforms
+  ADCE.cpp
   Canonicalizer.cpp
   CompositePass.cpp
   ControlFlowSink.cpp
@@ -31,6 +32,7 @@ add_mlir_library(MLIRTransforms
 
   LINK_LIBS PUBLIC
   MLIRAnalysis
+  MLIRControlFlowDialect
   MLIRFunctionInterfaces
   MLIRLoopLikeInterface
   MLIRMemOpInterfaces

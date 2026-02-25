@@ -16,6 +16,46 @@
 include "mlir/Pass/PassBase.td"
 include "mlir/Rewrite/PassUtil.td"
 
+def ADCE : Pass<"adce"> {
+  let summary = "Aggressive Dead Code Elimination";
+  let description = [{
+    Eliminates dead operations and dead control flow using post-dominance-based
+    control dependence analysis. Unlike simple DCE, this pass can:
+    - Remove conditional branches whose direction doesn't affect live
+      computations, replacing them with unconditional branches
+    - Remove dead loops that have no side effects (when enabled)
+    - Remove dead operations transitively, including those kept alive only by
+      dead control flow
+
+    This pass operates on SSACFG regions with explicit control flow (e.g., the
+    `cf` dialect). It uses the `BranchOpInterface` to reason about control flow
+    and rewrites dead conditional branches to unconditional branches using the
+    `cf` dialect.
+
+    The algorithm is based on LLVM's ADCE pass. It optimistically assumes all
+    instructions are dead until proven otherwise, seeds a worklist with
+    side-effecting operations, and propagates liveness backwards through def-use
+    chains. Control dependence analysis using the post-dominator tree and
+    iterated dominance frontier determines which branches are necessary.
+  }];
+  let options = [
+    Option<"removeControlFlow", "remove-control-flow", "bool",
+           /*default=*/"true",
+           "Enable removal of dead conditional branches">,
+    Option<"removeLoops", "remove-loops", "bool",
+           /*default=*/"false",
+           "Enable removal of dead loops (potentially infinite loops are "
+           "conservatively preserved by default)">
+  ];
+  let statistics = [
+    Statistic<"numRemoved", "num-removed",
+              "Number of operations removed">,
+    Statistic<"numBranchesRemoved", "num-branches-removed",
+              "Number of conditional branches converted to unconditional">
+  ];
+  let dependentDialects = ["cf::ControlFlowDialect"];
+}
+
 def Canonicalizer : Pass<"canonicalize"> {
   let summary = "Canonicalize operations";
   let description = [{
