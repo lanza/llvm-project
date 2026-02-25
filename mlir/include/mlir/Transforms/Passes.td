@@ -118,6 +118,36 @@ def Reassociate : Pass<"reassociate"> {
   let dependentDialects = ["arith::ArithDialect", "LLVM::LLVMDialect"];
 }
 
+def MergedLoadStoreMotion : Pass<"merged-load-store-motion"> {
+  let summary = "Merge and sink stores from diamond CFG patterns";
+  let description = [{
+    This pass finds diamond-shaped control flow patterns (if-then-else merging
+    to a single successor) and sinks matching stores from both arms into the
+    join block. Two stores "match" when they write to the same memory location
+    (must-alias) and there are no intervening operations that could observe or
+    modify that location.
+
+    When the stored values differ, a block argument is added to the join block
+    to merge the values, similar to a PHI node in LLVM IR.
+
+    The pass operates on any dialect that implements MemoryEffectOpInterface
+    for store detection and BranchOpInterface for control flow. It uses
+    AliasAnalysis for must-alias checks and barrier detection.
+
+    The algorithm is based on LLVM's MergedLoadStoreMotion pass (mldst-motion).
+  }];
+  let options = [
+    Option<"splitFooterBlock", "split-footer-block", "bool",
+           /*default=*/"false",
+           "Allow splitting footer block when it has more than 2 predecessors">
+  ];
+  let statistics = [
+    Statistic<"numStoresSunk", "num-stores-sunk",
+              "Number of stores sunk to join blocks">
+  ];
+  let dependentDialects = ["cf::ControlFlowDialect"];
+}
+
 def Canonicalizer : Pass<"canonicalize"> {
   let summary = "Canonicalize operations";
   let description = [{

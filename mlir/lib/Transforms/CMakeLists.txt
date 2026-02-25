@@ -13,6 +13,7 @@ add_mlir_library(MLIRTransforms
   LocationSnapshot.cpp
   LoopInvariantCodeMotion.cpp
   Mem2Reg.cpp
+  MergedLoadStoreMotion.cpp
   OpStats.cpp
   PrintIR.cpp
   Reassociate.cpp

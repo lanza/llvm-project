@@ -39,6 +39,7 @@ class GreedyRewriteConfig;
 #define GEN_PASS_DECL_CONTROLFLOWSINK
 #define GEN_PASS_DECL_GENERATERUNTIMEVERIFICATION
 #define GEN_PASS_DECL_JUMPTHREADING
+#define GEN_PASS_DECL_MERGEDLOADSTOREMOTION
 #define GEN_PASS_DECL_REASSOCIATE
 #define GEN_PASS_DECL_LOOPINVARIANTCODEMOTION
 #define GEN_PASS_DECL_INLINER
@@ -62,6 +63,9 @@ std::unique_ptr<Pass> createJumpThreadingPass();
 
 /// Creates an instance of the Reassociate pass.
 std::unique_ptr<Pass> createReassociatePass();
+
+/// Creates an instance of the MergedLoadStoreMotion pass.
+std::unique_ptr<Pass> createMergedLoadStoreMotionPass();
 
 /// Creates an instance of the Canonicalizer pass, configured with default
 /// settings (which can be overridden by pass options on the command line).
