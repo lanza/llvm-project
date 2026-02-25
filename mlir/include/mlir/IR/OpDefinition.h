@@ -1157,6 +1157,11 @@ public:
   }
 };
 
+/// This class adds property that the operation is associative:
+/// (X op Y) op Z == X op (Y op Z)
+template <typename ConcreteType>
+class IsAssociative : public TraitBase<ConcreteType, IsAssociative> {};
+
 /// This class adds property that the operation is an involution.
 /// This means a unary to unary operation "f" that satisfies f(f(x)) = x
 template <typename ConcreteType>

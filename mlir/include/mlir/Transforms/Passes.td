@@ -87,6 +87,37 @@ def JumpThreading : Pass<"jump-threading"> {
   let dependentDialects = ["cf::ControlFlowDialect"];
 }
 
+def Reassociate : Pass<"reassociate"> {
+  let summary = "Reassociate commutative and associative operations";
+  let description = [{
+    Reassociates expression trees of commutative and associative operations
+    into a canonical form that groups constants together (enabling constant
+    folding), puts loop-invariant sub-expressions at the tree root (enabling
+    LICM), and uses a canonical operand ordering (enabling CSE).
+
+    The pass handles:
+    - All operations with both IsCommutative and IsAssociative traits
+    - Floating-point operations with the `reassoc` and `nsz` fast-math flags
+    - Pre-canonicalization: subtraction to addition, shift to multiply
+    - Algebraic identities: x & ~x = 0, x ^ x = 0, x | x = x
+    - Constant folding within expression chains
+    - Factor extraction: a*b + a*c → a*(b+c)
+    - Duplicate grouping: a + a + a → a * 3
+
+    This pass operates on individual operations and does not require
+    any specific control flow structure.
+  }];
+  let statistics = [
+    Statistic<"numReassociated", "num-reassociated",
+              "Number of expression trees reassociated">,
+    Statistic<"numConstantsFolded", "num-constants-folded",
+              "Number of constants folded together">,
+    Statistic<"numAnnihilations", "num-annihilations",
+              "Number of value annihilations (x^x, x&~x, etc.)">
+  ];
+  let dependentDialects = ["arith::ArithDialect", "LLVM::LLVMDialect"];
+}
+
 def Canonicalizer : Pass<"canonicalize"> {
   let summary = "Canonicalize operations";
   let description = [{

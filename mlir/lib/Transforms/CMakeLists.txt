@@ -15,6 +15,7 @@ add_mlir_library(MLIRTransforms
   Mem2Reg.cpp
   OpStats.cpp
   PrintIR.cpp
+  Reassociate.cpp
   RemoveDeadValues.cpp
   SCCP.cpp
   SROA.cpp
@@ -36,6 +37,7 @@ add_mlir_library(MLIRTransforms
   MLIRArithDialect
   MLIRControlFlowDialect
   MLIRFunctionInterfaces
+  MLIRLLVMDialect
   MLIRLoopLikeInterface
   MLIRMemOpInterfaces
   MLIRMemorySlotInterfaces

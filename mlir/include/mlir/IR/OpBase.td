@@ -71,6 +71,8 @@ def ResultsBroadcastableShape :
   NativeOpTrait<"ResultsBroadcastableShape">;
 // X op Y == Y op X
 def Commutative  : NativeOpTrait<"IsCommutative">;
+// (X op Y) op Z == X op (Y op Z)
+def Associative  : NativeOpTrait<"IsAssociative">;
 // op op X == op X (unary) / X op X == X (binary)
 // FIXME: Idempotent should depend on SameOperandsAndResultType
 def Idempotent : NativeOpTrait<"IsIdempotent">;
