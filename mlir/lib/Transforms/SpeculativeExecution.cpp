@@ -16,6 +16,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "mlir/Analysis/TargetCostModel.h"
 #include "mlir/IR/RegionKindInterface.h"
 #include "mlir/Interfaces/SideEffectInterfaces.h"
 #include "mlir/Pass/Pass.h"
@@ -58,15 +59,17 @@ struct SpeculativeExecutionPass
 private:
   /// Try to hoist operations from \p from into \p to (before its terminator).
   /// Returns true if any operations were hoisted.
-  bool considerHoistingFromTo(Block &from, Block &to);
+  bool considerHoistingFromTo(Block &from, Block &to,
+                              const TargetCostModel &costModel);
 
   /// Analyze a block for triangle/diamond patterns and attempt hoisting.
   /// Returns true if any operations were hoisted.
-  bool runOnBlock(Block &block);
+  bool runOnBlock(Block &block, const TargetCostModel &costModel);
 };
 } // end anonymous namespace
 
-bool SpeculativeExecutionPass::considerHoistingFromTo(Block &from, Block &to) {
+bool SpeculativeExecutionPass::considerHoistingFromTo(
+    Block &from, Block &to, const TargetCostModel &costModel) {
   // Analysis pass: determine which ops can be hoisted and check budgets.
   // Like LLVM, we iterate over ALL operations including the terminator.
   // The terminator is never hoistable and counts against maxNotHoisted,
@@ -74,6 +77,7 @@ bool SpeculativeExecutionPass::considerHoistingFromTo(Block &from, Block &to) {
   llvm::SmallPtrSet<Operation *, 8> notHoisted;
   unsigned totalCost = 0;
   unsigned notHoistedCount = 0;
+  unsigned numHoistable = 0;
 
   for (Operation &op : from) {
     // An op is hoistable if it is pure (speculatable + memory-effect-free)
@@ -102,7 +106,8 @@ bool SpeculativeExecutionPass::considerHoistingFromTo(Block &from, Block &to) {
     }
 
     if (hoistable) {
-      totalCost += 1;
+      ++numHoistable;
+      totalCost += costModel.getOperationCost(&op, CostKind::SizeAndLatency);
       if (totalCost > maxSpeculationCost) {
         LLVM_DEBUG(llvm::dbgs()
                    << "SpeculativeExecution: speculation cost exceeded\n");
@@ -119,7 +124,7 @@ bool SpeculativeExecutionPass::considerHoistingFromTo(Block &from, Block &to) {
     }
   }
 
-  if (totalCost == 0)
+  if (numHoistable == 0)
     return false;
 
   // Transformation pass: move hoistable ops before the predecessor's
@@ -135,7 +140,8 @@ bool SpeculativeExecutionPass::considerHoistingFromTo(Block &from, Block &to) {
   return true;
 }
 
-bool SpeculativeExecutionPass::runOnBlock(Block &block) {
+bool SpeculativeExecutionPass::runOnBlock(Block &block,
+                                          const TargetCostModel &costModel) {
   Operation *term = block.getTerminator();
   if (!term || term->getNumSuccessors() != 2)
     return false;
@@ -154,7 +160,7 @@ bool SpeculativeExecutionPass::runOnBlock(Block &block) {
       succ0->getTerminator()->getSuccessor(0) == succ1) {
     LLVM_DEBUG(llvm::dbgs()
                << "SpeculativeExecution: found if-then triangle\n");
-    return considerHoistingFromTo(*succ0, block);
+    return considerHoistingFromTo(*succ0, block, costModel);
   }
 
   // Check for if-else triangle: block -> succ0, block -> succ1 -> succ0.
@@ -164,7 +170,7 @@ bool SpeculativeExecutionPass::runOnBlock(Block &block) {
       succ1->getTerminator()->getSuccessor(0) == succ0) {
     LLVM_DEBUG(llvm::dbgs()
                << "SpeculativeExecution: found if-else triangle\n");
-    return considerHoistingFromTo(*succ1, block);
+    return considerHoistingFromTo(*succ1, block, costModel);
   }
 
   // Check for degenerate diamond: both successors have single predecessors
@@ -183,16 +189,17 @@ bool SpeculativeExecutionPass::runOnBlock(Block &block) {
 
     // succ0 has only a terminator -> hoist from succ1.
     if (&succ0->front() == succ0->getTerminator())
-      return considerHoistingFromTo(*succ1, block);
+      return considerHoistingFromTo(*succ1, block, costModel);
     // succ1 has only a terminator -> hoist from succ0.
     if (&succ1->front() == succ1->getTerminator())
-      return considerHoistingFromTo(*succ0, block);
+      return considerHoistingFromTo(*succ0, block, costModel);
   }
 
   return false;
 }
 
 void SpeculativeExecutionPass::runOnOperation() {
+  auto &costModel = getAnalysis<TargetCostModel>();
   bool changed = false;
 
   getOperation()->walk([&](Operation *nestedOp) {
@@ -203,7 +210,7 @@ void SpeculativeExecutionPass::runOnOperation() {
         continue;
 
       for (Block &block : region)
-        changed |= runOnBlock(block);
+        changed |= runOnBlock(block, costModel);
     }
   });
 

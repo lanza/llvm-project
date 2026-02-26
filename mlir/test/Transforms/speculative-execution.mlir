@@ -724,3 +724,62 @@ func.func @block_arg_transitive_dep(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
 ^bb2:
   return %arg0 : i32
 }
+
+// -----
+
+// Test 35: Cost model differentiates between cheap and expensive ops.
+// With max-speculation-cost=2, two adds (cost 1 each = 2 total) fit the
+// budget, so they ARE hoisted.
+// BUDGET-LABEL: func.func @cheap_ops_hoisted
+// BUDGET:         arith.addi
+// BUDGET-NEXT:    arith.addi
+// BUDGET-NEXT:    cf.cond_br
+func.func @cheap_ops_hoisted(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
+  cf.cond_br %cond, ^bb1, ^bb2
+^bb1:
+  %add1 = arith.addi %arg0, %arg1 : i32
+  %add2 = arith.addi %add1, %arg0 : i32
+  cf.br ^bb2
+^bb2:
+  return %arg0 : i32
+}
+
+// -----
+
+// Test 36: Cost model returns Free (0) for bitcasts and constants.
+// Free ops don't consume speculation budget, so even with a tight budget
+// they don't prevent hoisting.
+// BUDGET-LABEL: llvm.func @free_ops_no_cost
+// BUDGET:         llvm.bitcast
+// BUDGET-NEXT:    llvm.freeze
+// BUDGET-NEXT:    llvm.cond_br
+llvm.func @free_ops_no_cost(%arg0: i32, %cond: i1) {
+  llvm.cond_br %cond, ^bb1, ^bb2
+^bb1:
+  %bc = llvm.bitcast %arg0 : i32 to f32
+  %frz = llvm.freeze %arg0 : i32
+  llvm.br ^bb2
+^bb2:
+  llvm.return
+}
+
+// -----
+
+// Test 37: Non-speculatable ops (like divui) are not hoisted regardless of
+// cost. The pure add IS hoisted (cost 1 within budget), while divui stays
+// because isPure returns false for it (division by zero is UB).
+// BUDGET-LABEL: func.func @non_speculatable_stays
+// BUDGET:         arith.addi
+// BUDGET-NEXT:    cf.cond_br
+// BUDGET:       ^{{.*}}:
+// BUDGET-NEXT:    arith.divui
+// BUDGET-NEXT:    cf.br
+func.func @non_speculatable_stays(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
+  cf.cond_br %cond, ^bb1, ^bb2
+^bb1:
+  %add = arith.addi %arg0, %arg1 : i32
+  %div = arith.divui %add, %arg1 : i32
+  cf.br ^bb2
+^bb2:
+  return %arg0 : i32
+}

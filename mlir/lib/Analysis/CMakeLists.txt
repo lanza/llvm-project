@@ -6,6 +6,7 @@ set(LLVM_OPTIONAL_SOURCES
   Liveness.cpp
   CFGLoopInfo.cpp
   SliceAnalysis.cpp
+  TargetCostModel.cpp
   TopologicalSortUtils.cpp
 
   AliasAnalysis/LocalAliasAnalysis.cpp
@@ -30,6 +31,7 @@ add_mlir_library(MLIRAnalysis
   CFGLoopInfo.cpp
   SliceAnalysis.cpp
   SliceWalk.cpp
+  TargetCostModel.cpp
   TopologicalSortUtils.cpp
 
   AliasAnalysis/LocalAliasAnalysis.cpp
