@@ -32,6 +32,7 @@ class GreedyRewriteConfig;
 //===----------------------------------------------------------------------===//
 
 #define GEN_PASS_DECL_ADCE
+#define GEN_PASS_DECL_BDCE
 #define GEN_PASS_DECL_BUBBLEDOWNMEMORYSPACECASTS
 #define GEN_PASS_DECL_CSE
 #define GEN_PASS_DECL_CANONICALIZER
@@ -59,6 +60,9 @@ class GreedyRewriteConfig;
 
 /// Creates an instance of the Aggressive Dead Code Elimination pass.
 std::unique_ptr<Pass> createADCEPass();
+
+/// Creates an instance of the Bit-Tracking Dead Code Elimination pass.
+std::unique_ptr<Pass> createBDCEPass();
 
 /// Creates an instance of the Jump Threading pass.
 std::unique_ptr<Pass> createJumpThreadingPass();

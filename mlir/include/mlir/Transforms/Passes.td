@@ -16,6 +16,35 @@
 include "mlir/Pass/PassBase.td"
 include "mlir/Rewrite/PassUtil.td"
 
+def BDCE : Pass<"bdce"> {
+  let summary = "Bit-tracking dead code elimination";
+  let description = [{
+    Uses a backward dataflow analysis to track which bits of each integer
+    value are demanded by downstream users. Operations with no demanded
+    result bits are removed. Additionally:
+
+    - `arith.extsi` is converted to `arith.extui` when the sign-extended
+      bits are not demanded.
+    - `arith.andi`/`arith.ori`/`arith.xori` with constant masks are
+      simplified when the mask bits don't intersect the demanded bits.
+    - Dead operand uses are replaced with zero constants.
+
+    This pass complements ADCE: ADCE removes fully-dead operations, while
+    BDCE catches partially-dead bit patterns that ADCE cannot detect.
+
+    The algorithm is based on LLVM's BDCE pass and DemandedBits analysis.
+  }];
+  let statistics = [
+    Statistic<"numRemoved", "num-removed",
+              "Number of operations removed">,
+    Statistic<"numSExtToZExt", "num-sext-to-zext",
+              "Number of extsi converted to extui">,
+    Statistic<"numSimplified", "num-simplified",
+              "Number of operations or uses simplified">
+  ];
+  let dependentDialects = ["arith::ArithDialect"];
+}
+
 def ADCE : Pass<"adce"> {
   let summary = "Aggressive Dead Code Elimination";
   let description = [{

@@ -5,6 +5,7 @@ set(LLVM_OPTIONAL_SOURCES
   FlatLinearValueConstraints.cpp
   Liveness.cpp
   CFGLoopInfo.cpp
+  DemandedBits.cpp
   SliceAnalysis.cpp
   TargetCostModel.cpp
   TopologicalSortUtils.cpp
@@ -29,6 +30,7 @@ add_mlir_library(MLIRAnalysis
   FlatLinearValueConstraints.cpp
   Liveness.cpp
   CFGLoopInfo.cpp
+  DemandedBits.cpp
   SliceAnalysis.cpp
   SliceWalk.cpp
   TargetCostModel.cpp
@@ -51,6 +53,7 @@ add_mlir_library(MLIRAnalysis
   mlir-headers
 
   LINK_LIBS PUBLIC
+  MLIRArithDialect
   MLIRCallInterfaces
   MLIRControlFlowInterfaces
   MLIRDataLayoutInterfaces
