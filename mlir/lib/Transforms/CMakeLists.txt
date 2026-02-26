@@ -20,6 +20,7 @@ add_mlir_library(MLIRTransforms
   RemoveDeadValues.cpp
   SCCP.cpp
   SROA.cpp
+  SpeculativeExecution.cpp
   StripDebugInfo.cpp
   SymbolDCE.cpp
   SymbolPrivatize.cpp

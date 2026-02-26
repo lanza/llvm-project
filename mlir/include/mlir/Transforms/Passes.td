@@ -148,6 +148,37 @@ def MergedLoadStoreMotion : Pass<"merged-load-store-motion"> {
   let dependentDialects = ["cf::ControlFlowDialect"];
 }
 
+def SpeculativeExecution : Pass<"speculative-execution"> {
+  let summary = "Speculatively execute instructions from conditional blocks";
+  let description = [{
+    Hoists safe, side-effect-free instructions from conditional blocks
+    (if-then triangles and degenerate diamonds) into their predecessor,
+    executing them speculatively. This trades unconditional execution of
+    cheap instructions for reduced control flow, enabling downstream
+    optimizations like CSE and reducing branch divergence on GPU targets.
+
+    An instruction is hoistable if it is speculatable (no UB/traps when
+    executed unconditionally) and memory-effect-free (no reads or writes).
+    The pass uses a budget system: if the total cost of hoistable
+    instructions exceeds maxSpeculationCost, or if too many instructions
+    cannot be hoisted (maxNotHoisted), the entire block is skipped.
+
+    The algorithm is based on LLVM's SpeculativeExecution pass.
+  }];
+  let options = [
+    Option<"maxSpeculationCost", "max-speculation-cost", "unsigned",
+           /*default=*/"7",
+           "Maximum total cost of instructions to speculatively execute">,
+    Option<"maxNotHoisted", "max-not-hoisted", "unsigned",
+           /*default=*/"5",
+           "Maximum number of non-hoistable instructions before aborting">
+  ];
+  let statistics = [
+    Statistic<"numSpeculated", "num-speculated",
+              "Number of instructions speculatively hoisted">
+  ];
+}
+
 def Canonicalizer : Pass<"canonicalize"> {
   let summary = "Canonicalize operations";
   let description = [{
