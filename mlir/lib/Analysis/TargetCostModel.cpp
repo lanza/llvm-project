@@ -62,9 +62,14 @@ unsigned TargetCostModel::getStaticCost(Operation *op, CostKind costKind) {
       name == "llvm.shl" || name == "llvm.lshr" || name == "llvm.ashr")
     return CostConstants::Basic;
 
-  // Floating-point arithmetic: TCC_Basic (1) for SizeAndLatency, 3 for Latency
+  // Floating-point division/remainder: TCC_Expensive (4), same as integer div.
+  // LLVM's TargetTransformInfoImplBase groups FDiv/FRem with SDiv/UDiv/URem/SRem.
+  if (name == "llvm.fdiv" || name == "llvm.frem")
+    return CostConstants::Expensive;
+
+  // Floating-point arithmetic (non-division): TCC_Basic (1), 3 for Latency
   if (name == "llvm.fadd" || name == "llvm.fsub" || name == "llvm.fmul" ||
-      name == "llvm.fdiv" || name == "llvm.frem" || name == "llvm.fneg")
+      name == "llvm.fneg")
     return costKind == CostKind::Latency ? 3 : CostConstants::Basic;
 
   // Comparisons and select: TCC_Basic (1)
@@ -124,8 +129,13 @@ unsigned TargetCostModel::getStaticCost(Operation *op, CostKind costKind) {
       name == "arith.minsi" || name == "arith.minui")
     return CostConstants::Basic;
 
+  // Floating-point division/remainder: TCC_Expensive (4)
+  if (name == "arith.divf" || name == "arith.remf")
+    return CostConstants::Expensive;
+
+  // Floating-point arithmetic (non-division): TCC_Basic (1), 3 for Latency
   if (name == "arith.addf" || name == "arith.subf" || name == "arith.mulf" ||
-      name == "arith.divf" || name == "arith.remf" || name == "arith.negf" ||
+      name == "arith.negf" ||
       name == "arith.maximumf" || name == "arith.minimumf" ||
       name == "arith.maxnumf" || name == "arith.minnumf")
     return costKind == CostKind::Latency ? 3 : CostConstants::Basic;

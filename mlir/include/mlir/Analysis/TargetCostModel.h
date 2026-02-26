@@ -21,6 +21,7 @@
 #ifndef MLIR_ANALYSIS_TARGETCOSTMODEL_H
 #define MLIR_ANALYSIS_TARGETCOSTMODEL_H
 
+#include "mlir/Pass/AnalysisManager.h"
 #include "mlir/Support/LLVM.h"
 #include <functional>
 
@@ -82,6 +83,10 @@ public:
 
   /// Construct a cost model rooted at the given operation.
   explicit TargetCostModel(Operation *root);
+
+  /// The cost model depends only on target attributes, not on the IR, so it
+  /// is never invalidated by IR transformations.
+  bool isInvalidated(const AnalysisManager::PreservedAnalyses &) { return false; }
 
   /// Get the cost of an operation.
   unsigned getOperationCost(

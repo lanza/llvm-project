@@ -267,13 +267,14 @@ llvm.func @llvm_bitwise(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
 // -----
 
 // Test 13: LLVM dialect floating-point ops are hoisted.
+// fadd, fsub, fmul, fneg cost 1 each = 4 total (within budget 7).
+// fdiv and frem cost 4 each (TCC_Expensive), so they must be in a separate
+// test to avoid exceeding the budget.
 // CHECK-LABEL: llvm.func @llvm_fp_arith
 // CHECK-SAME:    (%[[ARG0:.*]]: f32, %[[ARG1:.*]]: f32, %[[COND:.*]]: i1)
 // CHECK:         llvm.fadd %[[ARG0]], %[[ARG1]] : f32
 // CHECK-NEXT:    llvm.fsub %[[ARG0]], %[[ARG1]] : f32
 // CHECK-NEXT:    llvm.fmul %[[ARG0]], %[[ARG1]] : f32
-// CHECK-NEXT:    llvm.fdiv %[[ARG0]], %[[ARG1]] : f32
-// CHECK-NEXT:    llvm.frem %[[ARG0]], %[[ARG1]] : f32
 // CHECK-NEXT:    llvm.fneg %[[ARG0]] : f32
 // CHECK-NEXT:    llvm.cond_br %[[COND]], ^[[BB1:.*]], ^[[BB2:.*]]
 // CHECK:       ^[[BB1]]:
@@ -284,8 +285,6 @@ llvm.func @llvm_fp_arith(%arg0: f32, %arg1: f32, %cond: i1) -> f32 {
   %fadd = llvm.fadd %arg0, %arg1 : f32
   %fsub = llvm.fsub %arg0, %arg1 : f32
   %fmul = llvm.fmul %arg0, %arg1 : f32
-  %fdiv = llvm.fdiv %arg0, %arg1 : f32
-  %frem = llvm.frem %arg0, %arg1 : f32
   %fneg = llvm.fneg %arg0 : f32
   llvm.br ^bb2
 ^bb2:
@@ -782,4 +781,39 @@ func.func @non_speculatable_stays(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
   cf.br ^bb2
 ^bb2:
   return %arg0 : i32
+}
+
+// -----
+
+// Test 38: FP division costs 4 (TCC_Expensive), matching LLVM's
+// TargetTransformInfoImplBase. A single fdiv (cost 4) fits the default
+// budget of 7, so it IS hoisted.
+// CHECK-LABEL: llvm.func @fdiv_expensive_but_fits_budget
+// CHECK:         llvm.fdiv
+// CHECK-NEXT:    llvm.cond_br
+llvm.func @fdiv_expensive_but_fits_budget(%arg0: f32, %arg1: f32, %cond: i1) -> f32 {
+  llvm.cond_br %cond, ^bb1, ^bb2
+^bb1:
+  %div = llvm.fdiv %arg0, %arg1 : f32
+  llvm.br ^bb2
+^bb2:
+  llvm.return %arg0 : f32
+}
+
+// -----
+
+// Test 39: With max-speculation-cost=2, fdiv (cost 4) exceeds the budget,
+// so nothing is hoisted.
+// BUDGET-LABEL: llvm.func @fdiv_exceeds_tight_budget
+// BUDGET:         llvm.cond_br
+// BUDGET:       ^{{.*}}:
+// BUDGET-NEXT:    llvm.fdiv
+// BUDGET-NEXT:    llvm.br
+llvm.func @fdiv_exceeds_tight_budget(%arg0: f32, %arg1: f32, %cond: i1) -> f32 {
+  llvm.cond_br %cond, ^bb1, ^bb2
+^bb1:
+  %div = llvm.fdiv %arg0, %arg1 : f32
+  llvm.br ^bb2
+^bb2:
+  llvm.return %arg0 : f32
 }
