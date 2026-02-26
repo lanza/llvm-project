@@ -5,51 +5,46 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
-//
-// This file implements the TargetCostModel analysis, providing per-operation
-// cost estimates that match LLVM's TargetTransformInfoImplBase defaults.
-//
-// The cost dispatch follows LLVM's getInstructionCost() pattern:
-// - Identify the operation category (arith, cast, cmp, memory, vector, etc.)
-// - Return the appropriate cost constant
-//
-// For LLVM dialect ops, costs are assigned based on the LLVM IR opcode they
-// correspond to. For arith dialect ops, costs follow the same logic applied
-// to the equivalent LLVM operations. Unknown ops get cost 1 (TCC_Basic).
-//
-// This implementation intentionally avoids linking against LLVM target
-// libraries. It uses the same DEFAULT costs that LLVM's base TTI returns.
-// A future extension could optionally use real TargetTransformInfo when a
-// target triple is available, by constructing a TargetMachine and querying
-// TTI's per-opcode cost methods (which don't require llvm::Instruction*).
-//
-//===----------------------------------------------------------------------===//
 
 #include "mlir/Analysis/TargetCostModel.h"
 #include "mlir/IR/BuiltinOps.h"
 #include "mlir/IR/Operation.h"
-#include "llvm/ADT/StringSwitch.h"
 
 using namespace mlir;
 
-TargetCostModel::TargetCostModel(Operation *root) : root(root) {}
+// Global factory for custom cost providers (raw function pointer, no destructor).
+TargetCostModel::CostFnFactory TargetCostModel::costFnFactory = nullptr;
 
-/// Map an operation to a cost based on its name.
-///
-/// This uses string-based dispatch on the operation name to avoid hard
-/// dependencies on specific dialect headers. The costs match LLVM's
-/// TargetTransformInfoImplBase::getInstructionCost() defaults.
+void TargetCostModel::setCostFnFactory(CostFnFactory factory) {
+  costFnFactory = std::move(factory);
+}
+
+bool TargetCostModel::hasCustomCostProvider() {
+  return static_cast<bool>(costFnFactory);
+}
+
+TargetCostModel::TargetCostModel(Operation *root) {
+  if (costFnFactory)
+    customCostFn = costFnFactory(root);
+}
+
 unsigned TargetCostModel::getOperationCost(Operation *op,
                                            CostKind costKind) const {
-  // Terminators are free (they don't generate real instructions on most
-  // targets, and LLVM's getCFInstrCost returns 0 for branches).
+  // Use custom provider if available.
+  if (customCostFn)
+    return customCostFn(op, costKind);
+  return getStaticCost(op, costKind);
+}
+
+/// Static cost table matching LLVM's TargetTransformInfoImplBase defaults.
+unsigned TargetCostModel::getStaticCost(Operation *op, CostKind costKind) {
+  // Terminators are free.
   if (op->hasTrait<OpTrait::IsTerminator>())
     return CostConstants::Free;
 
   StringRef name = op->getName().getStringRef();
 
   // ===== LLVM Dialect Ops =====
-  // Costs match LLVM's TargetTransformInfoImplBase defaults.
 
   // Integer division/remainder: TCC_Expensive (4)
   if (name == "llvm.udiv" || name == "llvm.sdiv" ||
@@ -62,8 +57,7 @@ unsigned TargetCostModel::getOperationCost(Operation *op,
       name == "llvm.shl" || name == "llvm.lshr" || name == "llvm.ashr")
     return CostConstants::Basic;
 
-  // Floating-point arithmetic: TCC_Basic (1)
-  // (TTI base returns 1 for TCK_SizeAndLatency; 3 for TCK_Latency)
+  // Floating-point arithmetic: TCC_Basic (1) for SizeAndLatency, 3 for Latency
   if (name == "llvm.fadd" || name == "llvm.fsub" || name == "llvm.fmul" ||
       name == "llvm.fdiv" || name == "llvm.frem" || name == "llvm.fneg")
     return costKind == CostKind::Latency ? 3 : CostConstants::Basic;
@@ -72,8 +66,7 @@ unsigned TargetCostModel::getOperationCost(Operation *op,
   if (name == "llvm.icmp" || name == "llvm.fcmp" || name == "llvm.select")
     return CostConstants::Basic;
 
-  // Cast operations: TCC_Free (0) for bitcast/pointer casts, TCC_Basic (1)
-  // for value-changing casts.
+  // Cast operations: TCC_Free (0) for bitcast/pointer casts
   if (name == "llvm.bitcast" || name == "llvm.addrspacecast")
     return CostConstants::Free;
   if (name == "llvm.trunc" || name == "llvm.zext" || name == "llvm.sext" ||
@@ -83,8 +76,7 @@ unsigned TargetCostModel::getOperationCost(Operation *op,
       name == "llvm.ptrtoint" || name == "llvm.inttoptr")
     return CostConstants::Basic;
 
-  // GEP: TCC_Free when all indices are constant, TCC_Basic otherwise.
-  // We conservatively return Basic since we don't inspect operands.
+  // GEP: conservatively TCC_Basic
   if (name == "llvm.getelementptr")
     return CostConstants::Basic;
 
@@ -97,37 +89,29 @@ unsigned TargetCostModel::getOperationCost(Operation *op,
       name == "llvm.shufflevector")
     return CostConstants::Basic;
 
-  // Aggregate operations: TCC_Free (0) for extractvalue (folds away),
-  // TCC_Basic (1) for insertvalue when not throughput-only.
+  // Aggregate: extractvalue is free, insertvalue depends on cost kind
   if (name == "llvm.extractvalue")
     return CostConstants::Free;
   if (name == "llvm.insertvalue")
     return costKind == CostKind::RecipThroughput ? CostConstants::Free
                                                  : CostConstants::Basic;
 
-  // Freeze: TCC_Free (identity operation)
-  if (name == "llvm.freeze")
+  // Freeze, alloca: TCC_Free
+  if (name == "llvm.freeze" || name == "llvm.alloca")
     return CostConstants::Free;
 
-  // Alloca: TCC_Free (stack allocation is just pointer bump)
-  if (name == "llvm.alloca")
-    return CostConstants::Free;
-
-  // Call: TCC_Basic (1) -- actual cost depends on callee
+  // Call: TCC_Basic
   if (name == "llvm.call")
     return CostConstants::Basic;
 
   // ===== Arith Dialect Ops =====
-  // Map arith ops to equivalent LLVM costs.
 
-  // Integer division/remainder: TCC_Expensive (4)
   if (name == "arith.divui" || name == "arith.divsi" ||
       name == "arith.remui" || name == "arith.remsi" ||
       name == "arith.ceildivui" || name == "arith.ceildivsi" ||
       name == "arith.floordivsi")
     return CostConstants::Expensive;
 
-  // Simple integer arithmetic: TCC_Basic (1)
   if (name == "arith.addi" || name == "arith.subi" || name == "arith.muli" ||
       name == "arith.andi" || name == "arith.ori" || name == "arith.xori" ||
       name == "arith.shli" || name == "arith.shrui" || name == "arith.shrsi" ||
@@ -135,18 +119,15 @@ unsigned TargetCostModel::getOperationCost(Operation *op,
       name == "arith.minsi" || name == "arith.minui")
     return CostConstants::Basic;
 
-  // Floating-point arithmetic: TCC_Basic (1)
   if (name == "arith.addf" || name == "arith.subf" || name == "arith.mulf" ||
       name == "arith.divf" || name == "arith.remf" || name == "arith.negf" ||
       name == "arith.maximumf" || name == "arith.minimumf" ||
       name == "arith.maxnumf" || name == "arith.minnumf")
     return costKind == CostKind::Latency ? 3 : CostConstants::Basic;
 
-  // Comparisons: TCC_Basic (1)
   if (name == "arith.cmpi" || name == "arith.cmpf" || name == "arith.select")
     return CostConstants::Basic;
 
-  // Casts: TCC_Basic (1) for value-changing, TCC_Free (0) for bitcasts
   if (name == "arith.extui" || name == "arith.extsi" ||
       name == "arith.extf" || name == "arith.trunci" ||
       name == "arith.truncf" || name == "arith.sitofp" ||
@@ -157,11 +138,10 @@ unsigned TargetCostModel::getOperationCost(Operation *op,
   if (name == "arith.bitcast")
     return CostConstants::Free;
 
-  // Constants: TCC_Free (0)
+  // Constants: TCC_Free
   if (name == "arith.constant" || name == "llvm.mlir.constant")
     return CostConstants::Free;
 
-  // ===== Default =====
-  // Unknown operations get TCC_Basic (1).
+  // Default: TCC_Basic
   return CostConstants::Basic;
 }

@@ -12,13 +12,9 @@
 // and the Inliner with target-aware cost estimates.
 //
 // The default implementation uses a static cost table matching LLVM's
-// TargetTransformInfoImplBase defaults. This gives useful cost differentiation
-// (e.g., division costs 4x more than addition) without requiring any LLVM
-// target library dependencies.
-//
-// The design follows the DataLayoutAnalysis pattern: passes query the analysis
-// via getAnalysis<TargetCostModel>(), and the analysis provides costs for
-// operations based on their type and semantics.
+// TargetTransformInfoImplBase defaults. An external cost provider can be
+// registered via setCostFnFactory() to supply real target-specific costs
+// (e.g., backed by LLVM's TargetTransformInfo).
 //
 //===----------------------------------------------------------------------===//
 
@@ -26,6 +22,7 @@
 #define MLIR_ANALYSIS_TARGETCOSTMODEL_H
 
 #include "mlir/Support/LLVM.h"
+#include <functional>
 
 namespace mlir {
 
@@ -53,25 +50,36 @@ struct CostConstants {
 /// Provides per-operation cost estimates for optimization passes.
 ///
 /// This analysis is constructed from a root operation (typically a module)
-/// and provides cost queries for any operation within it. The default
-/// implementation uses a static cost table matching LLVM's
-/// TargetTransformInfoImplBase defaults:
-///   - Simple arithmetic (add, sub, mul, and, or, xor, shifts): 1
-///   - Integer division/remainder: 4
-///   - Floating-point ops: 1
-///   - Casts: 0 (free) or 1
-///   - Comparisons and selects: 1
-///   - Memory ops (load, store): 1
-///   - Vector insert/extract: 1
-///   - GEP: 0 (free) or 1
-///   - Terminators: 0 (free)
-///   - Unknown/unrecognized ops: 1
+/// and provides cost queries for any operation within it.
+///
+/// Two-tier cost model:
+/// 1. If a custom cost provider has been registered (via setCostFnFactory),
+///    it is used. This enables real target-specific costs (e.g., from LLVM's
+///    TargetTransformInfo).
+/// 2. Otherwise, falls back to a static cost table matching LLVM's
+///    TargetTransformInfoImplBase defaults.
 ///
 /// Passes use this via:
 ///   auto &costModel = getAnalysis<TargetCostModel>();
 ///   unsigned cost = costModel.getOperationCost(op);
 class TargetCostModel {
 public:
+  /// A cost function that returns the cost of an operation.
+  using CostFn = std::function<unsigned(Operation *, CostKind)>;
+
+  /// A factory that creates a cost function for a given root operation.
+  /// Returns an empty CostFn if no custom costs are available for this root.
+  using CostFnFactory = CostFn (*)(Operation *);
+
+  /// Register a custom cost provider factory. When set, newly constructed
+  /// TargetCostModel instances will use this factory to create their cost
+  /// function. Must be called before any TargetCostModel is constructed
+  /// (typically at tool initialization time).
+  static void setCostFnFactory(CostFnFactory factory);
+
+  /// Returns true if a custom cost provider factory has been registered.
+  static bool hasCustomCostProvider();
+
   /// Construct a cost model rooted at the given operation.
   explicit TargetCostModel(Operation *root);
 
@@ -90,9 +98,17 @@ public:
     return getOperationCost(op) >= CostConstants::Expensive;
   }
 
+  /// Static cost table fallback (matches LLVM's TTI base defaults).
+  /// External cost providers can delegate to this for non-LLVM-dialect ops.
+  static unsigned getStaticCost(Operation *op, CostKind costKind);
+
 private:
-  // Reserved for future use (e.g., extracting target triple from the module).
-  [[maybe_unused]] Operation *root;
+
+  /// Custom cost function created by the factory, if available.
+  CostFn customCostFn;
+
+  /// Global factory for creating custom cost functions.
+  static CostFnFactory costFnFactory;
 };
 
 } // namespace mlir

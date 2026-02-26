@@ -1,4 +1,5 @@
 add_mlir_dialect_library(MLIRTargetLLVMIRTransforms
+  LLVMTargetCostModel.cpp
   TargetToDataLayout.cpp
   TargetToTargetFeatures.cpp
   TargetUtils.cpp
@@ -7,6 +8,8 @@ add_mlir_dialect_library(MLIRTargetLLVMIRTransforms
   MLIRTargetLLVMIRTransformsIncGen
 
   LINK_COMPONENTS
+  Analysis
+  Core
   MC
   Target
   TargetParser
@@ -16,8 +19,10 @@ add_mlir_dialect_library(MLIRTargetLLVMIRTransforms
   AllTargetsInfos
 
   LINK_LIBS PUBLIC
+  MLIRAnalysis
   MLIRDLTIDialect
   MLIRLLVMDialect
   MLIRPass
   MLIRTargetLLVMIRImport
+  MLIRTargetLLVMIRExport
   )
