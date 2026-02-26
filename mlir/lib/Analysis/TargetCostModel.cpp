@@ -42,6 +42,11 @@ unsigned TargetCostModel::getStaticCost(Operation *op, CostKind costKind) {
   if (op->hasTrait<OpTrait::IsTerminator>())
     return CostConstants::Free;
 
+  // Constant-like ops are free (arith.constant, llvm.mlir.constant,
+  // llvm.mlir.undef, llvm.mlir.poison, llvm.mlir.zero, etc.)
+  if (op->hasTrait<OpTrait::ConstantLike>())
+    return CostConstants::Free;
+
   StringRef name = op->getName().getStringRef();
 
   // ===== LLVM Dialect Ops =====
@@ -136,10 +141,6 @@ unsigned TargetCostModel::getStaticCost(Operation *op, CostKind costKind) {
       name == "arith.index_castui")
     return CostConstants::Basic;
   if (name == "arith.bitcast")
-    return CostConstants::Free;
-
-  // Constants: TCC_Free
-  if (name == "arith.constant" || name == "llvm.mlir.constant")
     return CostConstants::Free;
 
   // Default: TCC_Basic

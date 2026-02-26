@@ -112,6 +112,10 @@ convertCostKind(CostKind kind) {
 static unsigned queryTTICost(Operation *op, CostKind costKind,
                              llvm::TargetTransformInfo &tti,
                              LLVM::TypeToLLVMIRTranslator &typeTranslator) {
+  // Constant-like ops are always free.
+  if (op->hasTrait<OpTrait::ConstantLike>())
+    return CostConstants::Free;
+
   StringRef name = op->getName().getStringRef();
   unsigned opcode = getOpcodeForOp(name);
   if (!opcode)
@@ -187,10 +191,18 @@ static unsigned queryTTICost(Operation *op, CostKind costKind,
   }
 
   // Comparisons and select
+  // Comparisons: ValTy is the operand type (e.g., i32), not the result (i1).
   case llvm::Instruction::ICmp:
   case llvm::Instruction::FCmp: {
+    llvm::Type *valTy = llvmTy; // default to result type (i1)
+    if (op->getNumOperands() > 0) {
+      llvm::Type *opTy =
+          typeTranslator.translateType(op->getOperand(0).getType());
+      if (opTy)
+        valTy = opTy;
+    }
     auto cost = tti.getCmpSelInstrCost(
-        opcode, llvmTy, llvmTy, llvm::CmpInst::BAD_ICMP_PREDICATE,
+        opcode, valTy, llvmTy, llvm::CmpInst::BAD_ICMP_PREDICATE,
         llvmCostKind);
     return cost.isValid() ? cost.getValue() : CostConstants::Basic;
   }
@@ -301,16 +313,14 @@ static TargetCostModel::CostFn createLLVMCostFn(Operation *root) {
 
   // Return a closure that queries TTI for each operation.
   return [state](Operation *op, CostKind costKind) -> unsigned {
-    // Terminators are free.
+    // Terminators and constants are free.
     if (op->hasTrait<OpTrait::IsTerminator>())
       return CostConstants::Free;
-
-    // Constants are free.
-    StringRef name = op->getName().getStringRef();
-    if (name == "arith.constant" || name == "llvm.mlir.constant")
+    if (op->hasTrait<OpTrait::ConstantLike>())
       return CostConstants::Free;
 
     // For LLVM dialect ops, query TTI.
+    StringRef name = op->getName().getStringRef();
     if (name.starts_with("llvm."))
       return queryTTICost(op, costKind, *state->tti, *state->typeTranslator);
 
