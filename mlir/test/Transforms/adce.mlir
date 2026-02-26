@@ -2,13 +2,37 @@
 
 // -----
 
-// Test 1: ADCE does not process single-block regions (those are handled by
-// trivial DCE/canonicalize). Verify no crash and ops are preserved.
-// CHECK-LABEL: func.func @single_block_noop
-// CHECK:         arith.addi
-func.func @single_block_noop(%arg0: i32) {
+// Test 1: Dead ops in single-block regions are removed (trivial DCE).
+// This matches LLVM's ADCE which also removes dead ops in single-block functions.
+// CHECK-LABEL: func.func @single_block_dce
+// CHECK-NOT:     arith.addi
+// CHECK:         return
+func.func @single_block_dce(%arg0: i32) {
   %0 = arith.addi %arg0, %arg0 : i32
   return
+}
+
+// -----
+
+// Test 1b: Side-effecting ops in single-block regions are preserved.
+// CHECK-LABEL: func.func @single_block_side_effects
+// CHECK:         memref.store
+// CHECK:         return
+func.func @single_block_side_effects(%arg0: i32, %buf: memref<i32>) {
+  %0 = arith.addi %arg0, %arg0 : i32
+  memref.store %arg0, %buf[] : memref<i32>
+  return
+}
+
+// -----
+
+// Test 1c: Used ops in single-block regions are preserved.
+// CHECK-LABEL: func.func @single_block_live
+// CHECK:         arith.addi
+// CHECK:         return
+func.func @single_block_live(%arg0: i32) -> i32 {
+  %0 = arith.addi %arg0, %arg0 : i32
+  return %0 : i32
 }
 
 // -----

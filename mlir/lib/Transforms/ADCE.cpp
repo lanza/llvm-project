@@ -704,9 +704,24 @@ struct ADCEPass : public impl::ADCEBase<ADCEPass> {
     // Process each region in the operation.
     op->walk([&](Operation *nestedOp) {
       for (Region &region : nestedOp->getRegions()) {
-        // Skip empty and single-block regions.
-        if (region.empty() || region.hasOneBlock())
+        if (region.empty())
           continue;
+
+        // For single-block SSACFG regions, perform trivial DCE (remove ops
+        // with no side effects and no live uses). LLVM's ADCE processes
+        // single-block functions too; skipping them would diverge.
+        if (region.hasOneBlock() && mayHaveSSADominance(region)) {
+          Block &block = region.front();
+          for (Operation &op :
+               llvm::make_early_inc_range(llvm::reverse(block))) {
+            if (isOpTriviallyDead(&op)) {
+              op.erase();
+              ++numRemoved;
+              changed = true;
+            }
+          }
+          continue;
+        }
 
         // Only process SSACFG regions (not graph regions).
         if (!mayHaveSSADominance(region))
