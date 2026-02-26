@@ -19,6 +19,7 @@ add_mlir_library(MLIRTransforms
   Reassociate.cpp
   RemoveDeadValues.cpp
   SCCP.cpp
+  Sink.cpp
   SROA.cpp
   SpeculativeExecution.cpp
   StripDebugInfo.cpp

@@ -148,6 +148,36 @@ def MergedLoadStoreMotion : Pass<"merged-load-store-motion"> {
   let dependentDialects = ["cf::ControlFlowDialect"];
 }
 
+def Sink : Pass<"sink"> {
+  let summary = "Sink operations into successor blocks";
+  let description = [{
+    Moves operations into successor blocks when possible, so they are not
+    executed on paths where their results are not needed. This reduces
+    register pressure and avoids unnecessary computation.
+
+    The pass walks each block bottom-up, checking if each operation can be
+    safely moved to a successor. An operation is sinkable if it has no
+    memory write effects and does not alias stores below it. The target
+    block is the nearest common dominator of all use sites, subject to
+    constraints: the operation must not be sunk across critical edges if
+    it reads memory, and must not be sunk into a loop it is not already in.
+
+    The pass iterates to a fixed point, as sinking one operation may
+    enable sinking of others.
+
+    This is the CFG-level complement to control-flow-sink, which sinks
+    operations into RegionBranchOpInterface regions (e.g., scf.if).
+
+    The algorithm is based on LLVM's Sink pass.
+  }];
+  let statistics = [
+    Statistic<"numSunk", "num-sunk",
+              "Number of operations sunk">,
+    Statistic<"numSinkIter", "num-sink-iter",
+              "Number of sinking iterations">
+  ];
+}
+
 def SpeculativeExecution : Pass<"speculative-execution"> {
   let summary = "Speculatively execute instructions from conditional blocks";
   let description = [{
