@@ -646,3 +646,81 @@ func.func @block_self_loop(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
 ^bb2:
   return %arg0 : i32
 }
+
+// -----
+
+// Test 31: Op using a block argument of the source block cannot be hoisted.
+// Block arguments are the MLIR equivalent of PHI nodes. Since the block
+// argument is only defined within the source block, hoisting would violate
+// SSA dominance.
+// CHECK-LABEL: func.func @block_arg_not_hoisted
+// CHECK:         cf.cond_br
+// CHECK:       ^[[BB1:.*]]({{.*}}):
+// CHECK-NEXT:    arith.addi
+// CHECK-NEXT:    cf.br
+func.func @block_arg_not_hoisted(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
+  cf.cond_br %cond, ^bb1(%arg0 : i32), ^bb2
+^bb1(%phi: i32):
+  %add = arith.addi %phi, %arg1 : i32
+  cf.br ^bb2
+^bb2:
+  return %arg0 : i32
+}
+
+// -----
+
+// Test 32: Op that does NOT use block arguments CAN be hoisted from a block
+// that has block arguments. Only the block-arg-dependent ops stay.
+// CHECK-LABEL: func.func @block_arg_independent_hoisted
+// CHECK-SAME:    (%[[ARG0:.*]]: i32, %[[ARG1:.*]]: i32, %[[COND:.*]]: i1)
+// CHECK:         arith.muli %[[ARG0]], %[[ARG1]] : i32
+// CHECK-NEXT:    cf.cond_br %[[COND]], ^[[BB1:.*]](%[[ARG0]] : i32), ^[[BB2:.*]]
+// CHECK:       ^[[BB1]]({{.*}}):
+// CHECK-NEXT:    arith.addi
+// CHECK-NEXT:    cf.br ^[[BB2]]
+func.func @block_arg_independent_hoisted(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
+  cf.cond_br %cond, ^bb1(%arg0 : i32), ^bb2
+^bb1(%phi: i32):
+  %mul = arith.muli %arg0, %arg1 : i32
+  %add = arith.addi %phi, %arg1 : i32
+  cf.br ^bb2
+^bb2:
+  return %arg0 : i32
+}
+
+// -----
+
+// Test 33: LLVM dialect with block arguments - op using block arg stays.
+// CHECK-LABEL: llvm.func @llvm_block_arg_not_hoisted
+// CHECK:         llvm.cond_br
+// CHECK:       ^[[BB1:.*]]({{.*}}):
+// CHECK-NEXT:    llvm.add
+// CHECK-NEXT:    llvm.br
+llvm.func @llvm_block_arg_not_hoisted(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
+  llvm.cond_br %cond, ^bb1(%arg0 : i32), ^bb2
+^bb1(%phi: i32):
+  %add = llvm.add %phi, %arg1 : i32
+  llvm.br ^bb2
+^bb2:
+  llvm.return %arg0 : i32
+}
+
+// -----
+
+// Test 34: Op uses block argument transitively (depends on op that uses
+// block arg). Neither should be hoisted.
+// CHECK-LABEL: func.func @block_arg_transitive_dep
+// CHECK:         cf.cond_br
+// CHECK:       ^[[BB1:.*]]({{.*}}):
+// CHECK-NEXT:    arith.addi
+// CHECK-NEXT:    arith.muli
+// CHECK-NEXT:    cf.br
+func.func @block_arg_transitive_dep(%arg0: i32, %arg1: i32, %cond: i1) -> i32 {
+  cf.cond_br %cond, ^bb1(%arg0 : i32), ^bb2
+^bb1(%phi: i32):
+  %add = arith.addi %phi, %arg1 : i32
+  %mul = arith.muli %add, %arg1 : i32
+  cf.br ^bb2
+^bb2:
+  return %arg0 : i32
+}

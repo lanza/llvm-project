@@ -81,6 +81,17 @@ bool SpeculativeExecutionPass::considerHoistingFromTo(Block &from, Block &to) {
     bool hoistable = canHoist(&op);
     if (hoistable) {
       for (Value operand : op.getOperands()) {
+        // Block arguments of `from` are not available in `to` (they are
+        // the MLIR equivalent of PHI nodes). In LLVM, PHI nodes are not
+        // in the ComputeSpeculationCost whitelist, so they go into
+        // NotHoisted, naturally preventing dependent ops from being
+        // hoisted. In MLIR, we must check explicitly.
+        if (auto blockArg = dyn_cast<BlockArgument>(operand)) {
+          if (blockArg.getOwner() == &from) {
+            hoistable = false;
+            break;
+          }
+        }
         if (auto *defOp = operand.getDefiningOp()) {
           if (defOp->getBlock() == &from && notHoisted.contains(defOp)) {
             hoistable = false;
