@@ -47,6 +47,7 @@
 #include "mlir/Dialect/Vector/Transforms/Passes.h"
 #include "mlir/Dialect/XeGPU/Transforms/Passes.h"
 #include "mlir/Target/LLVMIR/Transforms/Passes.h"
+#include "mlir/Target/LLVMIR/Transforms/LLVMTargetCostModel.h"
 #include "mlir/Transforms/Passes.h"
 
 // This function may be called to register the MLIR passes with the
@@ -77,6 +78,7 @@ void mlir::registerAllPasses() {
   registerSparseTensorPasses();
   LLVM::registerLLVMPasses();
   LLVM::registerTargetLLVMIRTransformsPasses();
+  LLVM::registerLLVMTargetCostModel();
   math::registerMathPasses();
   memref::registerMemRefPasses();
   shard::registerShardPasses();
