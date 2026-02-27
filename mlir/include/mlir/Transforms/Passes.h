@@ -39,6 +39,7 @@ class GreedyRewriteConfig;
 #define GEN_PASS_DECL_COMPOSITEFIXEDPOINTPASS
 #define GEN_PASS_DECL_CONTROLFLOWSINK
 #define GEN_PASS_DECL_GENERATERUNTIMEVERIFICATION
+#define GEN_PASS_DECL_GVNSINK
 #define GEN_PASS_DECL_JUMPTHREADING
 #define GEN_PASS_DECL_MERGEDLOADSTOREMOTION
 #define GEN_PASS_DECL_REASSOCIATE
@@ -78,6 +79,9 @@ std::unique_ptr<Pass> createSpeculativeExecutionPass();
 
 /// Creates an instance of the Sink pass.
 std::unique_ptr<Pass> createSinkPass();
+
+/// Creates an instance of the GVNSink pass.
+std::unique_ptr<Pass> createGVNSinkPass();
 
 /// Creates an instance of the Canonicalizer pass, configured with default
 /// settings (which can be overridden by pass options on the command line).

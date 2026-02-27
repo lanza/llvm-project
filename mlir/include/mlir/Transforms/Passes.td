@@ -238,6 +238,34 @@ def SpeculativeExecution : Pass<"speculative-execution"> {
   ];
 }
 
+def GVNSink : Pass<"gvn-sink"> {
+  let summary = "Sink identical operations from predecessors into successor";
+  let description = [{
+    Finds identical operations in predecessor blocks and sinks them into
+    their common successor block. When operands differ between copies,
+    block arguments are added to merge the values.
+
+    This is the bottom-up complement to CSE: while CSE eliminates
+    duplicates in dominated blocks (top-down), GVNSink merges duplicates
+    from predecessor blocks (bottom-up). Together they form a complete
+    redundancy elimination pair.
+
+    This also generalizes merged-load-store-motion: while that pass only
+    sinks matching stores from diamond patterns, GVNSink sinks any
+    identical operation from any set of predecessors.
+
+    A cost model prevents sinking when the number of new block arguments
+    (PHI nodes) would outweigh the benefit of eliminating duplicate
+    operations.
+
+    The algorithm is based on LLVM's GVNSink pass.
+  }];
+  let statistics = [
+    Statistic<"numSunk", "num-sunk",
+              "Number of operations sunk">
+  ];
+}
+
 def Canonicalizer : Pass<"canonicalize"> {
   let summary = "Canonicalize operations";
   let description = [{

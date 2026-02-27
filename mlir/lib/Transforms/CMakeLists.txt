@@ -8,6 +8,7 @@ add_mlir_library(MLIRTransforms
   ControlFlowSink.cpp
   CSE.cpp
   GenerateRuntimeVerification.cpp
+  GVNSink.cpp
   BubbleDownMemorySpaceCasts.cpp
   InlinerPass.cpp
   JumpThreading.cpp
