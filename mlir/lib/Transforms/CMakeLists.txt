@@ -27,6 +27,7 @@ add_mlir_library(MLIRTransforms
   StripDebugInfo.cpp
   SymbolDCE.cpp
   SymbolPrivatize.cpp
+  TailRecursionElimination.cpp
   TopologicalSort.cpp
   ViewOpGraph.cpp
 

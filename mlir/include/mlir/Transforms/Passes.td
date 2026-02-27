@@ -238,6 +238,35 @@ def SpeculativeExecution : Pass<"speculative-execution"> {
   ];
 }
 
+def TailRecursionElimination : Pass<"tail-recursion-elimination"> {
+  let summary = "Convert tail-recursive calls into loops";
+  let description = [{
+    Identifies self-recursive function calls in tail position (or with an
+    accumulator pattern) and replaces them with loops, eliminating call
+    overhead and stack growth.
+
+    A call is in "tail position" when the only instructions between the
+    call and the function return are either side-effect-free (and can be
+    moved above the call) or a single associative+commutative operation
+    that combines the call result with a local value (the "accumulator
+    pattern").
+
+    The accumulator pattern handles cases like:
+      return n * f(n-1)
+    by introducing an accumulator block argument initialized to the
+    operation's identity constant (e.g., 1 for multiplication).
+
+    The algorithm is based on LLVM's TailRecursionElimination pass.
+  }];
+  let statistics = [
+    Statistic<"numEliminated", "num-eliminated",
+              "Number of tail calls eliminated">,
+    Statistic<"numAccumulators", "num-accumulators",
+              "Number of accumulator recursions eliminated">
+  ];
+  let dependentDialects = ["cf::ControlFlowDialect"];
+}
+
 def GVNSink : Pass<"gvn-sink"> {
   let summary = "Sink identical operations from predecessors into successor";
   let description = [{
