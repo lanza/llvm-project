@@ -38,6 +38,7 @@ class GreedyRewriteConfig;
 #define GEN_PASS_DECL_CANONICALIZER
 #define GEN_PASS_DECL_COMPOSITEFIXEDPOINTPASS
 #define GEN_PASS_DECL_CONTROLFLOWSINK
+#define GEN_PASS_DECL_DIVREMPAIRS
 #define GEN_PASS_DECL_FLOAT2INT
 #define GEN_PASS_DECL_GENERATERUNTIMEVERIFICATION
 #define GEN_PASS_DECL_GVNSINK
@@ -90,6 +91,9 @@ std::unique_ptr<Pass> createTailRecursionEliminationPass();
 
 /// Creates an instance of the Float2Int pass.
 std::unique_ptr<Pass> createFloat2IntPass();
+
+/// Creates an instance of the DivRemPairs pass.
+std::unique_ptr<Pass> createDivRemPairsPass();
 
 /// Creates an instance of the Canonicalizer pass, configured with default
 /// settings (which can be overridden by pass options on the command line).

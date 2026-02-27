@@ -7,6 +7,7 @@ add_mlir_library(MLIRTransforms
   CompositePass.cpp
   ControlFlowSink.cpp
   CSE.cpp
+  DivRemPairs.cpp
   Float2Int.cpp
   GenerateRuntimeVerification.cpp
   GVNSink.cpp

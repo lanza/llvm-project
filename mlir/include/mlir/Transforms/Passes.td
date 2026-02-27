@@ -238,6 +238,31 @@ def SpeculativeExecution : Pass<"speculative-execution"> {
   ];
 }
 
+def DivRemPairs : Pass<"div-rem-pairs"> {
+  let summary = "Optimize division/remainder pairs sharing the same operands";
+  let description = [{
+    Finds pairs of integer division and remainder operations that share the
+    same dividend, divisor, and signedness. The remainder is decomposed into
+    `X - ((X / Y) * Y)`, reusing the already-computed division result.
+
+    This avoids computing a second hardware division for the remainder,
+    since most targets compute both quotient and remainder with a single
+    instruction.
+
+    The pass also recognizes already-expanded remainder patterns
+    (`sub(X, mul(div(X,Y), Y))`) and leaves them alone.
+
+    The algorithm is based on LLVM's DivRemPairs pass.
+  }];
+  let statistics = [
+    Statistic<"numDecomposed", "num-decomposed",
+              "Number of remainders decomposed to mul+sub">,
+    Statistic<"numHoisted", "num-hoisted",
+              "Number of div/rem pairs hoisted together">
+  ];
+  let dependentDialects = ["arith::ArithDialect"];
+}
+
 def Float2Int : Pass<"float2int"> {
   let summary = "Demote floating-point operations to integer when safe";
   let description = [{
