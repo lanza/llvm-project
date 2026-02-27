@@ -25,6 +25,7 @@ add_mlir_library(MLIRTransforms
   RemoveDeadValues.cpp
   SCCP.cpp
   Sink.cpp
+  SimpleMemoryOpt.cpp
   SROA.cpp
   SpeculativeExecution.cpp
   StripDebugInfo.cpp
@@ -49,6 +50,7 @@ add_mlir_library(MLIRTransforms
   MLIRLLVMDialect
   MLIRLoopLikeInterface
   MLIRMemOpInterfaces
+  MLIRMemRefDialect
   MLIRMemorySlotInterfaces
   MLIRPass
   MLIRRuntimeVerifiableOpInterface

@@ -47,6 +47,7 @@ class GreedyRewriteConfig;
 #define GEN_PASS_DECL_MERGEDLOADSTOREMOTION
 #define GEN_PASS_DECL_REASSOCIATE
 #define GEN_PASS_DECL_SINK
+#define GEN_PASS_DECL_SIMPLEMEMORYOPT
 #define GEN_PASS_DECL_SPECULATIVEEXECUTION
 #define GEN_PASS_DECL_TAILRECURSIONELIMINATION
 #define GEN_PASS_DECL_LOOPINVARIANTCODEMOTION
@@ -98,6 +99,9 @@ std::unique_ptr<Pass> createDivRemPairsPass();
 
 /// Creates an instance of the LoopDeadCodeElimination pass.
 std::unique_ptr<Pass> createLoopDeadCodeEliminationPass();
+
+/// Creates an instance of the SimpleMemoryOpt pass.
+std::unique_ptr<Pass> createSimpleMemoryOptPass();
 
 /// Creates an instance of the Canonicalizer pass, configured with default
 /// settings (which can be overridden by pass options on the command line).

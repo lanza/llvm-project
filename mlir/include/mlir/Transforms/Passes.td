@@ -238,6 +238,36 @@ def SpeculativeExecution : Pass<"speculative-execution"> {
   ];
 }
 
+def SimpleMemoryOpt : Pass<"simple-memory-opt"> {
+  let summary = "Simple memory optimization: load forwarding and dead store elimination";
+  let description = [{
+    Performs three within-block memory optimizations:
+
+    1. Load-after-load forwarding: replaces a load with the value from an
+       earlier load from the same address (when no intervening write exists).
+    2. Store-to-load forwarding: replaces a load with a previously stored
+       value at the same address.
+    3. Dead store elimination: removes a store when a later store to the
+       same address exists with no intervening read.
+
+    Memory address identity is determined by SSA value identity of the
+    memref operand and all index operands. This is a conservative
+    approximation — no alias analysis is used.
+
+    This pass operates within basic blocks only. Cross-block forwarding
+    is not performed.
+
+    The algorithm is based on the DSE and load-forwarding subset of
+    LLVM's EarlyCSE pass.
+  }];
+  let statistics = [
+    Statistic<"numLoadsFwd", "num-loads-forwarded",
+              "Number of loads replaced by forwarded values">,
+    Statistic<"numStoresKilled", "num-stores-killed",
+              "Number of dead stores eliminated">
+  ];
+}
+
 def LoopDeadCodeElimination : Pass<"loop-dead-code-elimination"> {
   let summary = "Delete dead structured loops";
   let description = [{
