@@ -15,6 +15,7 @@ add_mlir_library(MLIRTransforms
   InlinerPass.cpp
   JumpThreading.cpp
   LocationSnapshot.cpp
+  LoopDeadCodeElimination.cpp
   LoopInvariantCodeMotion.cpp
   Mem2Reg.cpp
   MergedLoadStoreMotion.cpp

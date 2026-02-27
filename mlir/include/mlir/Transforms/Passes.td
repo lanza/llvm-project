@@ -238,6 +238,30 @@ def SpeculativeExecution : Pass<"speculative-execution"> {
   ];
 }
 
+def LoopDeadCodeElimination : Pass<"loop-dead-code-elimination"> {
+  let summary = "Delete dead structured loops";
+  let description = [{
+    Removes structured loop operations (scf.for, scf.while, and any op
+    implementing LoopLikeOpInterface) that are provably dead:
+
+    1. Loops whose results are all unused and whose body has no side effects.
+    2. Loops that pass iter_args through unchanged (identity loops) with
+       side-effect-free bodies — results are replaced with init values.
+    3. Loops with a static trip count of zero — results are replaced with
+       init values regardless of side effects.
+
+    This complements ADCE, which handles dead code in CFG regions but
+    cannot delete structured loop operations.
+
+    The algorithm is based on LLVM's LoopDeletion pass, simplified for
+    MLIR's structured control flow.
+  }];
+  let statistics = [
+    Statistic<"numDeleted", "num-deleted",
+              "Number of loops deleted">
+  ];
+}
+
 def DivRemPairs : Pass<"div-rem-pairs"> {
   let summary = "Optimize division/remainder pairs sharing the same operands";
   let description = [{

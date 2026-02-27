@@ -43,6 +43,7 @@ class GreedyRewriteConfig;
 #define GEN_PASS_DECL_GENERATERUNTIMEVERIFICATION
 #define GEN_PASS_DECL_GVNSINK
 #define GEN_PASS_DECL_JUMPTHREADING
+#define GEN_PASS_DECL_LOOPDEADCODEELIMINATION
 #define GEN_PASS_DECL_MERGEDLOADSTOREMOTION
 #define GEN_PASS_DECL_REASSOCIATE
 #define GEN_PASS_DECL_SINK
@@ -94,6 +95,9 @@ std::unique_ptr<Pass> createFloat2IntPass();
 
 /// Creates an instance of the DivRemPairs pass.
 std::unique_ptr<Pass> createDivRemPairsPass();
+
+/// Creates an instance of the LoopDeadCodeElimination pass.
+std::unique_ptr<Pass> createLoopDeadCodeEliminationPass();
 
 /// Creates an instance of the Canonicalizer pass, configured with default
 /// settings (which can be overridden by pass options on the command line).
