@@ -238,6 +238,35 @@ def SpeculativeExecution : Pass<"speculative-execution"> {
   ];
 }
 
+def Float2Int : Pass<"float2int"> {
+  let summary = "Demote floating-point operations to integer when safe";
+  let description = [{
+    Identifies clusters of floating-point operations whose values are
+    provably integer-valued and replaces them with equivalent integer
+    operations. This is profitable because integer arithmetic is typically
+    faster, uses less power, and avoids rounding issues.
+
+    The pass finds "root" operations where FP values exit to the integer
+    domain (fptosi, fptoui, cmpf), then walks backward through the def-use
+    graph to find "terminal" operations where integer values enter the FP
+    domain (sitofp, uitofp). The entire connected subgraph of FP operations
+    between terminals and roots is replaced with integer operations at the
+    narrowest sufficient bitwidth.
+
+    The algorithm is based on LLVM's Float2Int pass.
+  }];
+  let options = [
+    Option<"maxIntegerBW", "max-integer-bw", "unsigned",
+           /*default=*/"64",
+           "Maximum integer bitwidth to consider for demotion">
+  ];
+  let statistics = [
+    Statistic<"numConverted", "num-converted",
+              "Number of FP operations converted to integer">
+  ];
+  let dependentDialects = ["arith::ArithDialect"];
+}
+
 def TailRecursionElimination : Pass<"tail-recursion-elimination"> {
   let summary = "Convert tail-recursive calls into loops";
   let description = [{
