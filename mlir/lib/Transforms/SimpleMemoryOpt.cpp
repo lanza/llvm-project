@@ -116,8 +116,8 @@ static bool processBlock(Block &block, llvm::Statistic &numLoadsFwd,
 
       // Record this load as available.
       availableLoads[addr] = {loadOp.getResult(), currentGeneration};
-      // A load from this address blocks DSE of a prior store to it.
-      lastStore.erase(addr);
+      // A load blocks DSE of ALL prior stores — indices may alias at runtime.
+      lastStore.clear();
       continue;
     }
 

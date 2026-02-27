@@ -142,10 +142,10 @@ getWorklist(FunctionOpInterface func) {
   func.getFunctionBody().walk([&](Operation *op) {
     if (auto sdiv = dyn_cast<arith::DivSIOp>(op)) {
       DivRemKey key{true, sdiv.getLhs(), sdiv.getRhs()};
-      divMap.try_emplace(key, op);
+      divMap[key] = op;
     } else if (auto udiv = dyn_cast<arith::DivUIOp>(op)) {
       DivRemKey key{false, udiv.getLhs(), udiv.getRhs()};
-      divMap.try_emplace(key, op);
+      divMap[key] = op;
     } else if (auto srem = dyn_cast<arith::RemSIOp>(op)) {
       DivRemKey key{true, srem.getLhs(), srem.getRhs()};
       remMap.insert({key, {op, false}});

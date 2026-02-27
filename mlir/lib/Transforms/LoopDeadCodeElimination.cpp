@@ -59,7 +59,15 @@ static bool isLoopBodySideEffectFree(LoopLikeOpInterface loop) {
 
 /// Returns true if the loop is an identity loop: all yielded values are
 /// the corresponding iter_args (loop body computes nothing useful).
+/// For multi-region loops (e.g., scf.while), conservatively returns false
+/// since the relationship between inits, region args, and results is complex.
 static bool isIdentityLoop(LoopLikeOpInterface loop) {
+  // Multi-region loops (scf.while) have complex value flow between regions.
+  // The identity check on yielded-vs-iterArgs only covers the "after" region
+  // but misses transformations in the "before" region.
+  if (loop->getNumRegions() > 1)
+    return false;
+
   auto iterArgs = loop.getRegionIterArgs();
   auto yieldedValues = loop.getYieldedValues();
 

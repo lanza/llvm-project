@@ -123,6 +123,22 @@ findTailRecursiveCall(Block *block, Operation *funcOp,
         }
       }
       if (directTail) {
+        // Verify opsToMove don't use any call result (would cause
+        // use-before-def after moving them above the call).
+        bool safeToMove = true;
+        for (Operation *moveOp : opsToMove) {
+          for (Value operand : moveOp->getOperands()) {
+            if (operand.getDefiningOp() == call.getOperation()) {
+              safeToMove = false;
+              break;
+            }
+          }
+          if (!safeToMove)
+            break;
+        }
+        if (!safeToMove)
+          return std::nullopt;
+
         TRECandidate cand;
         cand.call = call;
         cand.returnOp = term;
@@ -134,6 +150,10 @@ findTailRecursiveCall(Block *block, Operation *funcOp,
     // Check if this is an accumulator operation.
     if (isAssociativeAndCommutative(current) &&
         current->getNumOperands() == 2 && current->getNumResults() == 1) {
+      // The accumulator must have exactly one use (the return op).
+      if (!current->getResult(0).hasOneUse())
+        goto tryMove;
+
       for (unsigned i = 0; i < 2; ++i) {
         Operation *operandDef = current->getOperand(i).getDefiningOp();
         if (!operandDef)
@@ -145,7 +165,12 @@ findTailRecursiveCall(Block *block, Operation *funcOp,
         if (innerCall->getNumResults() != 1)
           continue;
 
-        // Check the accumulator's result IS the return value.
+        // Reject if both operands come from the same call (can't distinguish).
+        unsigned otherIdx = 1 - i;
+        if (current->getOperand(otherIdx).getDefiningOp() == operandDef)
+          continue;
+
+        // The accumulator's result must be the return value.
         bool isReturnValue = false;
         for (Value retVal : term->getOperands()) {
           if (retVal == current->getResult(0)) {
@@ -154,6 +179,18 @@ findTailRecursiveCall(Block *block, Operation *funcOp,
           }
         }
         if (!isReturnValue)
+          continue;
+
+        // Verify no side-effecting ops between the call and the accumulator.
+        bool safeBetween = true;
+        for (Operation *between = innerCall->getNextNode();
+             between && between != current; between = between->getNextNode()) {
+          if (!isMemoryEffectFree(between)) {
+            safeBetween = false;
+            break;
+          }
+        }
+        if (!safeBetween)
           continue;
 
         TRECandidate cand;
@@ -165,6 +202,8 @@ findTailRecursiveCall(Block *block, Operation *funcOp,
         return cand;
       }
     }
+
+  tryMove:
 
     // Try to move this op above the (yet-to-be-found) call.
     if (!isMemoryEffectFree(current))

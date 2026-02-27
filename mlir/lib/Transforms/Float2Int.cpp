@@ -177,9 +177,11 @@ void Float2IntImpl::walkBackwards() {
         if (matchPattern(operand, m_ConstantFloat(&dummy)))
           continue;
 
+        // Always union — connected ops must be in the same equivalence class.
+        ECs.unionSets(op, defOp);
+        // Only walk further if this op's range is not already poisoned.
         if (seenInsts.count(op) && seenInsts.at(op) != badRange())
-          ECs.unionSets(op, defOp);
-        worklist.push_back(defOp);
+          worklist.push_back(defOp);
       } else {
         // Block argument: can't handle.
         seen(op, badRange());
@@ -212,6 +214,10 @@ std::optional<llvm::ConstantRange> Float2IntImpl::calcRange(Operation *op) {
       APFloat fpVal(0.0);
       if (matchPattern(operand, m_ConstantFloat(&fpVal))) {
         if (!fpVal.isFinite())
+          return badRange();
+        // Reject negative zero — it converts to integer 0 but has different
+        // FP semantics.
+        if (fpVal.isZero() && fpVal.isNegative())
           return badRange();
         APFloat rounded = fpVal;
         rounded.roundToIntegral(llvm::APFloat::rmNearestTiesToEven);
