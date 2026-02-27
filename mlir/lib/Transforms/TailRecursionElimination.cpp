@@ -291,33 +291,9 @@ static void eliminateCall(TRECandidate &cand, TREState &state,
   if (cand.accumulatorOp) {
     Operation *accOp = cand.accumulatorOp;
 
-    if (state.accArgIdx < 0) {
-      // First accumulator: add block arg for it.
-      OpBuilder identBuilder(state.newEntry->getTerminator());
-      Value identity = createIdentityConstant(accOp, identBuilder,
-                                              accOp->getLoc());
-      assert(identity && "identity constant must exist");
-
-      BlockArgument accArg =
-          loopHeader->addArgument(accOp->getResult(0).getType(),
-                                  accOp->getLoc());
-      state.accArgIdx = accArg.getArgNumber();
-      state.accOpName = accOp->getName();
-      state.accOpAttrs = accOp->getAttrDictionary();
-      state.accCallOperandIdx = cand.accCallOperandIdx;
-      state.accType = accOp->getResult(0).getType();
-
-      // Update branch from newEntry to pass identity constant.
-      auto branchOp = cast<cf::BranchOp>(state.newEntry->getTerminator());
-      SmallVector<Value> newBranchArgs(branchOp.getDestOperands());
-      newBranchArgs.push_back(identity);
-      OpBuilder brBuilder(branchOp);
-      cf::BranchOp::create(brBuilder, branchOp.getLoc(),
-                           branchOp.getDest(), newBranchArgs);
-      branchOp->erase();
-
-      ++numAccumulators;
-    }
+    // The accumulator block arg was created upfront in
+    // eliminateTailRecursion, so state.accArgIdx is always valid here.
+    assert(state.accArgIdx >= 0 && "accumulator arg should exist");
 
     BlockArgument accArg = loopHeader->getArgument(state.accArgIdx);
     unsigned otherIdx = 1 - cand.accCallOperandIdx;
@@ -336,7 +312,6 @@ static void eliminateCall(TRECandidate &cand, TREState &state,
     backEdgeArgs.push_back(newAccOp->getResult(0));
 
     // The original accOp's result was used by returnOp. Disconnect it.
-    // We'll erase returnOp shortly, but first make accOp use-empty.
     accOp->getResult(0).replaceAllUsesWith(call->getResult(0));
     accOp->erase();
   } else if (state.accArgIdx >= 0) {
@@ -396,31 +371,95 @@ eliminateTailRecursion(FunctionOpInterface func,
   if (body.empty())
     return false;
 
-  SmallVector<Block *> blocks;
-  for (Block &block : body)
-    blocks.push_back(&block);
-
-  TREState state;
-  bool changed = false;
-
-  for (Block *block : blocks) {
-    if (block->getParent() != &body)
-      continue;
-
-    auto cand = findTailRecursiveCall(block, func.getOperation(), symbolTable);
+  // Pass 1: Collect all candidates.
+  SmallVector<TRECandidate> candidates;
+  for (Block &block : body) {
+    auto cand =
+        findTailRecursiveCall(&block, func.getOperation(), symbolTable);
     if (!cand)
       continue;
+    candidates.push_back(std::move(*cand));
+  }
+  if (candidates.empty())
+    return false;
 
-    // On first elimination, create the loop structure.
-    if (!state.loopHeader)
-      createLoopHeader(func, state);
+  // Check if any candidate is an accumulator. If so, ALL candidates must
+  // use the same accumulator op type, or we reject the accumulators and
+  // only process direct tail calls.
+  bool hasAccumulator = false;
+  std::optional<OperationName> accOpName;
+  for (auto &cand : candidates) {
+    if (cand.accumulatorOp) {
+      if (!accOpName) {
+        accOpName = cand.accumulatorOp->getName();
+        hasAccumulator = true;
+      } else if (*accOpName != cand.accumulatorOp->getName()) {
+        // Mixed accumulator types: reject all accumulators.
+        hasAccumulator = false;
+        break;
+      }
+    }
+  }
+  // If mixed types, clear accumulators from all candidates.
+  if (!hasAccumulator) {
+    for (auto &cand : candidates)
+      cand.accumulatorOp = nullptr;
+  }
 
-    // Verify call operand count matches function args.
-    unsigned numFuncArgs = state.newEntry->getNumArguments();
-    if (cand->call.getArgOperands().size() != numFuncArgs)
-      continue;
+  // Verify call operand counts match function args.
+  unsigned numFuncArgs = body.front().getNumArguments();
+  for (auto &cand : candidates) {
+    if (cand.call.getArgOperands().size() != numFuncArgs)
+      return false;
+  }
 
-    eliminateCall(*cand, state, numEliminated, numAccumulators);
+  // Create the loop header.
+  TREState state;
+  createLoopHeader(func, state);
+
+  // If we have accumulators, set up the accumulator block arg upfront
+  // so all back-edges (direct and accumulator) have the same arg count.
+  if (hasAccumulator) {
+    Operation *firstAcc = nullptr;
+    unsigned firstAccCallIdx = 0;
+    for (auto &cand : candidates) {
+      if (cand.accumulatorOp) {
+        firstAcc = cand.accumulatorOp;
+        firstAccCallIdx = cand.accCallOperandIdx;
+        break;
+      }
+    }
+    assert(firstAcc);
+
+    OpBuilder identBuilder(state.newEntry->getTerminator());
+    Value identity =
+        createIdentityConstant(firstAcc, identBuilder, firstAcc->getLoc());
+    assert(identity && "identity constant must exist");
+
+    BlockArgument accArg = state.loopHeader->addArgument(
+        firstAcc->getResult(0).getType(), firstAcc->getLoc());
+    state.accArgIdx = accArg.getArgNumber();
+    state.accOpName = firstAcc->getName();
+    state.accOpAttrs = firstAcc->getAttrDictionary();
+    state.accCallOperandIdx = firstAccCallIdx;
+    state.accType = firstAcc->getResult(0).getType();
+
+    // Update branch from newEntry to pass identity constant.
+    auto branchOp = cast<cf::BranchOp>(state.newEntry->getTerminator());
+    SmallVector<Value> newBranchArgs(branchOp.getDestOperands());
+    newBranchArgs.push_back(identity);
+    OpBuilder brBuilder(branchOp);
+    cf::BranchOp::create(brBuilder, branchOp.getLoc(), branchOp.getDest(),
+                         newBranchArgs);
+    branchOp->erase();
+
+    ++numAccumulators;
+  }
+
+  // Pass 2: Eliminate each candidate.
+  bool changed = false;
+  for (auto &cand : candidates) {
+    eliminateCall(cand, state, numEliminated, numAccumulators);
     changed = true;
   }
 

@@ -144,16 +144,16 @@ struct LoopDeadCodeEliminationPass
   void runOnOperation() override {
     bool changed = false;
 
-    // Collect loops first, then process in reverse (innermost first).
+    // Walk produces post-order (inner ops before outer), which is exactly
+    // the right order: delete inner dead loops first, then outer loops
+    // become eligible. This also avoids use-after-free: deleting an inner
+    // loop never invalidates the outer loop's Operation* in the worklist.
     SmallVector<LoopLikeOpInterface> loops;
     getOperation()->walk([&](LoopLikeOpInterface loop) {
       loops.push_back(loop);
     });
 
-    for (auto loop : llvm::reverse(loops)) {
-      // Check the loop hasn't been erased by deleting an outer loop.
-      if (!loop->getParentOp())
-        continue;
+    for (auto loop : loops) {
       if (tryDeleteLoop(loop)) {
         ++numDeleted;
         changed = true;

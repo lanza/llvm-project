@@ -398,6 +398,8 @@ static void foldTrivialBlockArgs(Block *succ) {
     // All predecessors pass the same value. Replace and clean up.
     arg.replaceAllUsesWith(commonVal);
     // Remove the forwarded operand from each predecessor.
+    // Only process the first matching successor index per predecessor
+    // to avoid double-erasing when a terminator has multiple edges to succ.
     for (auto br : predBranches) {
       Operation *term = br.getOperation();
       for (unsigned si = 0; si < term->getNumSuccessors(); ++si) {
@@ -407,6 +409,7 @@ static void foldTrivialBlockArgs(Block *succ) {
         unsigned produced = so.getProducedOperandCount();
         unsigned foIdx = argIdx - produced;
         so.getMutableForwardedOperands().erase(foIdx);
+        break; // Only erase once per predecessor.
       }
     }
     succ->eraseArgument(argIdx);
@@ -564,6 +567,13 @@ static bool sinkFromPredecessors(Block *block, llvm::Statistic &numSunk) {
   }
 
   if (!best)
+    return false;
+
+  // Only sink if ALL predecessors participate. Subset sinking requires
+  // edge splitting (creating a new intermediate block), which we don't
+  // implement. Without edge splitting, erasing block arguments shared by
+  // non-participating predecessors would corrupt their branch operands.
+  if (best->blocks.size() != preds.size())
     return false;
 
   LLVM_DEBUG(llvm::dbgs() << "GVNSink: sinking " << best->numInstructions
